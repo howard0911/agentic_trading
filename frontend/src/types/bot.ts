@@ -68,6 +68,33 @@ export interface EquityPoint {
   equity: number;
 }
 
+export interface MarketQuote {
+  exchange: string;
+  symbol: string;
+  price: number;
+  change_24h_pct: number;
+  high_24h: number;
+  low_24h: number;
+  updated_at: string;
+}
+
+export interface TradeRecord {
+  id: string;
+  client_order_id: string;
+  position_id: string;
+  market: MarketType;
+  symbol: string;
+  title: string;
+  side: TradeSide;
+  action: "OPEN" | "CLOSE";
+  price: number;
+  size_usd: number;
+  pnl_usd: number | null;
+  pnl_pct: number | null;
+  reason: string;
+  executed_at: string;
+}
+
 export interface FeedEvent {
   id: string;
   timestamp: string;
@@ -78,6 +105,7 @@ export interface FeedEvent {
     | "ORDER_FILLED"
     | "POSITION_CLOSED"
     | "PRICE_TICK"
+    | "MARKET_TICK"
     | "STEP_BLOCKED"
     | "SYSTEM_STATUS";
   market: MarketType;
@@ -103,4 +131,6 @@ export interface SnapshotResponse {
   pipeline: Record<PipelineNodeId, PipelineNodeState>;
   recent_events: FeedEvent[];
   equity_curve: EquityPoint[];
+  trade_history: TradeRecord[];
+  market_quotes: MarketQuote[];
 }

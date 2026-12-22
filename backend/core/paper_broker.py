@@ -11,6 +11,7 @@ from adapters.models import (
     Position,
     PositionStatus,
     TicketStatus,
+    TradeRecord,
     TradeSide,
     new_id,
     utc_now_iso,
@@ -77,6 +78,24 @@ class PaperBroker(Broker):
         )
         await self._db.save_position(position)
 
+        trade = TradeRecord(
+            id=new_id("trd"),
+            client_order_id=order.client_order_id,
+            position_id=position.id,
+            market=order.market,
+            symbol=order.symbol,
+            title=order.title,
+            side=order.side,
+            action="OPEN",
+            price=order.entry_price,
+            size_usd=order.size_usd,
+            pnl_usd=None,
+            pnl_pct=None,
+            reason=order.reason,
+            executed_at=position.opened_at,
+        )
+        await self._db.save_trade(trade)
+
         equity = await self.compute_equity()
         point = await self._db.record_equity(equity)
         tag = "Polymarket 模擬" if order.market == MarketType.POLYMARKET else "CEX 模擬"
@@ -96,6 +115,7 @@ class PaperBroker(Broker):
                 token_cost=0.0,
                 data={
                     "position": position.model_dump(),
+                    "trade": trade.model_dump(),
                     "balance": new_balance,
                     "equity": equity,
                     "equity_point": point.model_dump(),
@@ -132,6 +152,24 @@ class PaperBroker(Broker):
         )
         await self._db.save_position(closed)
 
+        trade = TradeRecord(
+            id=new_id("trd"),
+            client_order_id=pos.client_order_id,
+            position_id=pos.id,
+            market=pos.market,
+            symbol=pos.symbol,
+            title=pos.title,
+            side=pos.side,
+            action="CLOSE",
+            price=exit_price,
+            size_usd=pos.size_usd,
+            pnl_usd=pnl_usd,
+            pnl_pct=pnl_pct,
+            reason=reason,
+            executed_at=closed.closed_at or utc_now_iso(),
+        )
+        await self._db.save_trade(trade)
+
         balance, _, _ = await self._db.get_account_state()
         new_balance = round(balance + pos.size_usd + pnl_usd, 2)
         await self._db.update_balance(new_balance)
@@ -155,6 +193,7 @@ class PaperBroker(Broker):
                 token_cost=0.0,
                 data={
                     "position": closed.model_dump(),
+                    "trade": trade.model_dump(),
                     "balance": new_balance,
                     "equity": equity,
                     "equity_point": point.model_dump(),

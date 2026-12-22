@@ -1,0 +1,143 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import { Activity, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
+import { useBotStore } from "@/store/useBotStore";
+import type { MarketQuote } from "@/types/bot";
+
+function QuoteCard({
+  quote,
+  paused,
+  onAnalyze,
+}: {
+  quote: MarketQuote;
+  paused: boolean;
+  onAnalyze: (symbol: string) => void;
+}) {
+  const prevRef = useRef(quote.price);
+  const [flash, setFlash] = useState<"up" | "down" | null>(null);
+
+  useEffect(() => {
+    if (quote.price > prevRef.current) {
+      setFlash("up");
+    } else if (quote.price < prevRef.current) {
+      setFlash("down");
+    }
+    prevRef.current = quote.price;
+    const t = setTimeout(() => setFlash(null), 500);
+    return () => clearTimeout(t);
+  }, [quote.price]);
+
+  const isUp = quote.change_24h_pct >= 0;
+
+  return (
+    <motion.div
+      animate={{
+        borderColor:
+          flash === "up"
+            ? "rgba(16, 185, 129, 0.7)"
+            : flash === "down"
+            ? "rgba(244, 63, 94, 0.7)"
+            : "rgba(30, 41, 59, 1)",
+      }}
+      transition={{ duration: 0.35 }}
+      className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/75 px-4 py-3"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-bold text-white">{quote.symbol}</span>
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-400">
+            {quote.exchange}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          disabled={paused}
+          onClick={() => onAnalyze(quote.symbol)}
+          className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Sparkles className="h-3 w-3" />
+          分析
+        </button>
+      </div>
+
+      <div className="mt-2 flex items-baseline justify-between gap-2">
+        <span
+          className={`text-xl font-bold tabular-nums transition-colors ${
+            flash === "up"
+              ? "text-emerald-300"
+              : flash === "down"
+              ? "text-rose-300"
+              : "text-slate-100"
+          }`}
+        >
+          $
+          {quote.price.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}
+        </span>
+
+        <span
+          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
+            isUp
+              ? "bg-emerald-500/15 text-emerald-300"
+              : "bg-rose-500/15 text-rose-300"
+          }`}
+        >
+          {isUp ? (
+            <TrendingUp className="h-3 w-3" />
+          ) : (
+            <TrendingDown className="h-3 w-3" />
+          )}
+          {isUp ? "+" : ""}
+          {quote.change_24h_pct.toFixed(2)}%
+        </span>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+        <span>24h 低 ${quote.low_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+        <span>24h 高 ${quote.high_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+      </div>
+    </motion.div>
+  );
+}
+
+export function MarketTickerBar() {
+  const { marketQuotes, paused, triggerNow } = useBotStore();
+
+  return (
+    <section className="rounded-2xl border border-slate-800 bg-[#121826] p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Activity className="h-4 w-4 text-emerald-400" />
+          <h2 className="text-sm font-semibold text-slate-100">
+            當下即時市場行情（每 3 秒自動更新）
+          </h2>
+        </div>
+        <span className="text-[11px] text-slate-400">
+          點任一幣種右側「分析」可立即喚醒多 Agent 辯論
+        </span>
+      </div>
+
+      {marketQuotes.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-800 py-5 text-center text-xs text-slate-500">
+          正在連線交易所抓取即時行情...
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {marketQuotes.map((quote) => (
+            <QuoteCard
+              key={quote.symbol}
+              quote={quote}
+              paused={paused}
+              onAnalyze={(sym) => void triggerNow(sym)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

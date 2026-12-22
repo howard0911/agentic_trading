@@ -6,10 +6,12 @@ import type {
   ExecutionMode,
   ExecutionTicket,
   FeedEvent,
+  MarketQuote,
   PipelineNodeId,
   PipelineNodeState,
   Position,
   SnapshotResponse,
+  TradeRecord,
   TradingMode,
 } from "@/types/bot";
 
@@ -17,6 +19,12 @@ const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
 const WS_URL =
   process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:8000/ws";
+
+export interface DeleteHistoryResult {
+  trades_deleted: number;
+  equity_deleted: number;
+  events_deleted: number;
+}
 
 interface BotStore {
   connected: boolean;
@@ -36,12 +44,23 @@ interface BotStore {
   selectedNodeId: PipelineNodeId | null;
   events: FeedEvent[];
   equityCurve: EquityPoint[];
+  tradeHistory: TradeRecord[];
+  marketQuotes: MarketQuote[];
   setSelectedNode: (nodeId: PipelineNodeId | null) => void;
   fetchSnapshot: () => Promise<void>;
   applyEvent: (event: FeedEvent) => void;
   connectWs: () => () => void;
   toggleKillSwitch: () => Promise<void>;
   setExecutionMode: (mode: ExecutionMode) => Promise<void>;
+  triggerNow: (symbol?: string) => Promise<void>;
+  deleteHistory: (params: {
+    startIso: string | null;
+    endIso: string | null;
+    includeTrades: boolean;
+    includeEquity: boolean;
+    includeEvents: boolean;
+    resetAccount: boolean;
+  }) => Promise<DeleteHistoryResult>;
   approveTicket: (ticketId: string) => Promise<void>;
   rejectTicket: (ticketId: string) => Promise<void>;
 }
@@ -64,6 +83,8 @@ export const useBotStore = create<BotStore>((set, get) => ({
   selectedNodeId: "chief",
   events: [],
   equityCurve: [],
+  tradeHistory: [],
+  marketQuotes: [],
 
   setSelectedNode: (nodeId) => set({ selectedNodeId: nodeId }),
 
@@ -90,6 +111,8 @@ export const useBotStore = create<BotStore>((set, get) => ({
         pipeline: data.pipeline,
         events: data.recent_events,
         equityCurve: data.equity_curve,
+        tradeHistory: data.trade_history ?? [],
+        marketQuotes: data.market_quotes ?? [],
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "無法連線至後端伺服器";
@@ -101,9 +124,17 @@ export const useBotStore = create<BotStore>((set, get) => ({
     set((state) => {
       const next: Partial<BotStore> = {};
 
-      if (event.type !== "PRICE_TICK" && event.type !== "PIPELINE_RESET") {
+      if (
+        event.type !== "PRICE_TICK" &&
+        event.type !== "PIPELINE_RESET" &&
+        event.type !== "MARKET_TICK"
+      ) {
         const deduped = state.events.filter((e) => e.id !== event.id);
         next.events = [event, ...deduped].slice(0, 60);
+      }
+
+      if (event.type === "MARKET_TICK" && Array.isArray(event.data.quotes)) {
+        next.marketQuotes = event.data.quotes as MarketQuote[];
       }
 
       if (event.type === "PIPELINE_RESET" && event.data.pipeline) {
@@ -149,6 +180,13 @@ export const useBotStore = create<BotStore>((set, get) => ({
           const point = event.data.equity_point as EquityPoint;
           next.equityCurve = [...state.equityCurve, point].slice(-60);
         }
+        if (event.data.trade) {
+          const trade = event.data.trade as TradeRecord;
+          next.tradeHistory = [
+            trade,
+            ...state.tradeHistory.filter((t) => t.id !== trade.id),
+          ].slice(0, 50);
+        }
       }
 
       if (event.type === "POSITION_CLOSED" && event.data.position) {
@@ -163,6 +201,13 @@ export const useBotStore = create<BotStore>((set, get) => ({
         if (event.data.equity_point) {
           const point = event.data.equity_point as EquityPoint;
           next.equityCurve = [...state.equityCurve, point].slice(-60);
+        }
+        if (event.data.trade) {
+          const trade = event.data.trade as TradeRecord;
+          next.tradeHistory = [
+            trade,
+            ...state.tradeHistory.filter((t) => t.id !== trade.id),
+          ].slice(0, 50);
         }
       }
 
@@ -264,6 +309,40 @@ export const useBotStore = create<BotStore>((set, get) => ({
     if (res.ok) {
       set({ executionMode });
     }
+  },
+
+  triggerNow: async (symbol) => {
+    const res = await fetch(`${API_BASE}/api/trigger-now`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(symbol ? { symbol } : {}),
+    });
+    if (!res.ok) {
+      const detail = await res.text();
+      set({ error: `觸發失敗：${detail}` });
+    }
+  },
+
+  deleteHistory: async (params) => {
+    const res = await fetch(`${API_BASE}/api/history/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        start_iso: params.startIso,
+        end_iso: params.endIso,
+        include_trades: params.includeTrades,
+        include_equity: params.includeEquity,
+        include_events: params.includeEvents,
+        reset_account: params.resetAccount,
+      }),
+    });
+    if (!res.ok) {
+      const detail = await res.text();
+      throw new Error(detail || `HTTP ${res.status}`);
+    }
+    const result = (await res.json()) as DeleteHistoryResult;
+    await get().fetchSnapshot();
+    return result;
   },
 
   approveTicket: async (ticketId) => {

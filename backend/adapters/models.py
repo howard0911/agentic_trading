@@ -149,6 +149,37 @@ class EquityPoint(BaseModel):
     equity: float
 
 
+class MarketQuote(BaseModel):
+    """Live exchange ticker snapshot streamed to the market ticker bar."""
+
+    exchange: str
+    symbol: str
+    price: float
+    change_24h_pct: float
+    high_24h: float
+    low_24h: float
+    updated_at: str
+
+
+class TradeRecord(BaseModel):
+    """Executed open or close trade fill persisted in SQLite."""
+
+    id: str
+    client_order_id: str
+    position_id: str
+    market: MarketType
+    symbol: str
+    title: str
+    side: TradeSide
+    action: Literal["OPEN", "CLOSE"]
+    price: float
+    size_usd: float
+    pnl_usd: float | None
+    pnl_pct: float | None
+    reason: str
+    executed_at: str
+
+
 class FeedEvent(BaseModel):
     """Unified event broadcast over WebSocket and persisted in SQLite."""
 
@@ -161,6 +192,7 @@ class FeedEvent(BaseModel):
         "ORDER_FILLED",
         "POSITION_CLOSED",
         "PRICE_TICK",
+        "MARKET_TICK",
         "STEP_BLOCKED",
         "SYSTEM_STATUS",
     ]
@@ -189,3 +221,5 @@ class SnapshotResponse(BaseModel):
     pipeline: dict[PipelineNodeId, PipelineNodeState]
     recent_events: list[FeedEvent]
     equity_curve: list[EquityPoint]
+    trade_history: list[TradeRecord]
+    market_quotes: list[MarketQuote]

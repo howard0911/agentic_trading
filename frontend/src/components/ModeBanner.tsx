@@ -1,9 +1,12 @@
 "use client";
 
-import { ShieldAlert, Play, Pause, Radio, ShieldCheck, Bot } from "lucide-react";
+import { useState } from "react";
+import { ShieldAlert, Play, Pause, Radio, ShieldCheck, Bot, Sparkles, Trash2 } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
+import { ClearHistoryModal } from "@/components/ClearHistoryModal";
 
 export function ModeBanner() {
+  const [clearOpen, setClearOpen] = useState(false);
   const {
     connected,
     mode,
@@ -11,6 +14,7 @@ export function ModeBanner() {
     paused,
     toggleKillSwitch,
     setExecutionMode,
+    triggerNow,
   } = useBotStore();
 
   const modeBadge =
@@ -93,6 +97,25 @@ export function ModeBanner() {
 
           <button
             type="button"
+            onClick={() => setClearOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            清理歷史
+          </button>
+
+          <button
+            type="button"
+            disabled={paused}
+            onClick={() => void triggerNow()}
+            className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            立即分析一次
+          </button>
+
+          <button
+            type="button"
             onClick={() => void toggleKillSwitch()}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
               paused
@@ -121,6 +144,8 @@ export function ModeBanner() {
           引擎目前已由 Kill Switch 暫停：停止掃描、停止呼叫 LLM、停止新下單。
         </div>
       )}
+
+      <ClearHistoryModal open={clearOpen} onClose={() => setClearOpen(false)} />
     </header>
   );
 }

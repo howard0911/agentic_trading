@@ -16,6 +16,10 @@ class EventBus:
         self._db = db
         self._subscribers: set[asyncio.Queue[FeedEvent]] = set()
 
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
+
     async def emit(self, event: FeedEvent, persist: bool) -> None:
         """Persist event when requested and deliver to all connected subscribers."""
         if persist:

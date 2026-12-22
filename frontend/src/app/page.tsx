@@ -4,13 +4,15 @@ import { useEffect } from "react";
 import { useBotStore } from "@/store/useBotStore";
 import { ModeBanner } from "@/components/ModeBanner";
 import { EquityHeader } from "@/components/EquityHeader";
+import { MarketTickerBar } from "@/components/MarketTickerBar";
 import { PipelineFlow } from "@/components/PipelineFlow";
 import { TicketModal } from "@/components/TicketModal";
 import { PositionCardList } from "@/components/PositionCard";
 import { LiveFeed } from "@/components/LiveFeed";
+import { TradeHistory } from "@/components/TradeHistory";
 
 export default function DashboardPage() {
-  const { connectWs, positions, events, error } = useBotStore();
+  const { connectWs, positions, events, tradeHistory, error } = useBotStore();
 
   useEffect(() => {
     const disconnect = connectWs();
@@ -30,6 +32,7 @@ export default function DashboardPage() {
         )}
 
         <EquityHeader />
+        <MarketTickerBar />
         <TicketModal />
         <PipelineFlow />
 
@@ -41,6 +44,8 @@ export default function DashboardPage() {
             <LiveFeed events={events} />
           </div>
         </div>
+
+        <TradeHistory trades={tradeHistory} />
       </main>
     </div>
   );

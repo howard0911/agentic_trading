@@ -16,6 +16,7 @@ from adapters.models import (
     Position,
     PositionStatus,
     TicketStatus,
+    TradeRecord,
     TradeSide,
     utc_now_iso,
 )
@@ -99,6 +100,37 @@ class Database:
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,
                 equity REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS trades (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT UNIQUE NOT NULL,
+                client_order_id TEXT NOT NULL,
+                position_id TEXT NOT NULL,
+                market TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                title TEXT NOT NULL,
+                side TEXT NOT NULL,
+                action TEXT NOT NULL,
+                price REAL NOT NULL,
+                size_usd REAL NOT NULL,
+                pnl_usd REAL,
+                pnl_pct REAL,
+                reason TEXT NOT NULL,
+                executed_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS agent_runs (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT UNIQUE NOT NULL,
+                symbol TEXT NOT NULL,
+                agent_name TEXT NOT NULL,
+                model TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                cost_usd REAL NOT NULL,
+                created_at TEXT NOT NULL
             );
             """
         )
@@ -305,6 +337,161 @@ class Database:
         rows = await cursor.fetchall()
         return [self._row_to_event(r) for r in rows]
 
+    async def save_trade(self, trade: TradeRecord) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            INSERT OR IGNORE INTO trades (
+                id, client_order_id, position_id, market, symbol, title, side, action,
+                price, size_usd, pnl_usd, pnl_pct, reason, executed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                trade.id,
+                trade.client_order_id,
+                trade.position_id,
+                trade.market.value,
+                trade.symbol,
+                trade.title,
+                trade.side.value,
+                trade.action,
+                trade.price,
+                trade.size_usd,
+                trade.pnl_usd,
+                trade.pnl_pct,
+                trade.reason,
+                trade.executed_at,
+            ),
+        )
+        await conn.commit()
+
+    async def list_trades(self, limit: int) -> list[TradeRecord]:
+        conn = self._require_conn()
+        cursor = await conn.execute(
+            "SELECT * FROM trades ORDER BY seq DESC LIMIT ?",
+            (limit,),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_trade(r) for r in rows]
+
+    async def save_agent_run(
+        self,
+        run_id: str,
+        symbol: str,
+        agent_name: str,
+        model: str,
+        summary: str,
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: float,
+    ) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            INSERT OR IGNORE INTO agent_runs (
+                id, symbol, agent_name, model, summary, input_tokens, output_tokens, cost_usd, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                symbol,
+                agent_name,
+                model,
+                summary,
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                utc_now_iso(),
+            ),
+        )
+        await conn.commit()
+
+    async def list_recent_closed_lessons(self, limit: int) -> list[str]:
+        """Return short lessons from recent closed trades for Chief Agent reflective memory."""
+        conn = self._require_conn()
+        cursor = await conn.execute(
+            "SELECT symbol, pnl_usd, pnl_pct, reason FROM trades WHERE action = 'CLOSE' ORDER BY seq DESC LIMIT ?",
+            (limit,),
+        )
+        rows = await cursor.fetchall()
+        lessons: list[str] = []
+        for row in rows:
+            pnl = float(row["pnl_usd"] or 0.0)
+            pct = float(row["pnl_pct"] or 0.0)
+            outcome = "獲利" if pnl >= 0 else "虧損"
+            lessons.append(
+                f"{row['symbol']} {outcome} ${pnl:+.2f} ({pct:+.1f}%) — {row['reason']}"
+            )
+        return lessons
+
+    async def delete_history_range(
+        self,
+        start_iso: str | None,
+        end_iso: str | None,
+        include_trades: bool,
+        include_equity: bool,
+        include_events: bool,
+        reset_account: bool,
+    ) -> dict[str, int]:
+        """Delete selected history tables within an optional UTC ISO time range."""
+        conn = self._require_conn()
+        counts = {"trades_deleted": 0, "equity_deleted": 0, "events_deleted": 0}
+
+        def build_where(col: str) -> tuple[str, list[str]]:
+            clauses: list[str] = []
+            params: list[str] = []
+            if start_iso is not None:
+                clauses.append(f"{col} >= ?")
+                params.append(start_iso)
+            if end_iso is not None:
+                clauses.append(f"{col} <= ?")
+                params.append(end_iso)
+            if not clauses:
+                return "", []
+            return " WHERE " + " AND ".join(clauses), params
+
+        if include_trades:
+            where, params = build_where("executed_at")
+            cur = await conn.execute(f"DELETE FROM trades{where}", params)
+            counts["trades_deleted"] = cur.rowcount
+
+        if include_equity:
+            where, params = build_where("timestamp")
+            cur = await conn.execute(f"DELETE FROM equity_points{where}", params)
+            counts["equity_deleted"] = cur.rowcount
+
+        if include_events:
+            where, params = build_where("timestamp")
+            cur = await conn.execute(f"DELETE FROM events{where}", params)
+            counts["events_deleted"] = cur.rowcount
+
+        if reset_account:
+            _, initial_balance, _ = await self.get_account_state()
+            await conn.execute("DELETE FROM positions")
+            await conn.execute("DELETE FROM tickets")
+            await conn.execute("DELETE FROM equity_points")
+            await conn.execute(
+                "UPDATE account_state SET balance = ?, daily_llm_cost = 0.0 WHERE id = 1",
+                (initial_balance,),
+            )
+            await conn.execute(
+                "INSERT INTO equity_points (timestamp, equity) VALUES (?, ?)",
+                (utc_now_iso(), round(initial_balance, 2)),
+            )
+
+        # Ensure equity curve always has at least one baseline point for charting
+        rem_cur = await conn.execute("SELECT COUNT(*) AS cnt FROM equity_points")
+        rem_row = await rem_cur.fetchone()
+        if rem_row is not None and int(rem_row["cnt"]) == 0:
+            balance, _, _ = await self.get_account_state()
+            await conn.execute(
+                "INSERT INTO equity_points (timestamp, equity) VALUES (?, ?)",
+                (utc_now_iso(), round(balance, 2)),
+            )
+
+        await conn.commit()
+        return counts
+
     @staticmethod
     def _row_to_position(row: aiosqlite.Row) -> Position:
         return Position(
@@ -361,4 +548,23 @@ class Database:
             status=NodeStatus(str(raw_status)) if raw_status is not None else None,
             token_cost=float(row["token_cost"]),
             data=json.loads(str(row["data_json"])),
+        )
+
+    @staticmethod
+    def _row_to_trade(row: aiosqlite.Row) -> TradeRecord:
+        return TradeRecord(
+            id=str(row["id"]),
+            client_order_id=str(row["client_order_id"]),
+            position_id=str(row["position_id"]),
+            market=MarketType(str(row["market"])),
+            symbol=str(row["symbol"]),
+            title=str(row["title"]),
+            side=TradeSide(str(row["side"])),
+            action=row["action"],
+            price=float(row["price"]),
+            size_usd=float(row["size_usd"]),
+            pnl_usd=float(row["pnl_usd"]) if row["pnl_usd"] is not None else None,
+            pnl_pct=float(row["pnl_pct"]) if row["pnl_pct"] is not None else None,
+            reason=str(row["reason"]),
+            executed_at=str(row["executed_at"]),
         )

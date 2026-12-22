@@ -75,37 +75,38 @@ small_auto_trade/
 
 ## 三、分階段實作路線圖（Phased Roadmap）
 
-### Phase 0：專案骨架、事件契約與 Broker 抽象層（預估 0.5 天）
+### Phase 0：專案骨架、事件契約與 Broker 抽象層（預估 0.5 天）✅ 已完成
 **目標**：從第一天就為 24/7 實盤預留正確介面，避免後期重寫核心。
 - **任務清單**：
-  - [ ] 初始化 Git 儲存庫與 `.gitignore`（強制排除 `.env`、`*.db`、`node_modules`、`.venv`）。
-  - [ ] 建立 `backend/`（Python 3.11+、FastAPI、Pydantic v2、aiosqlite）與 `frontend/`（Next.js + Tailwind + Zustand + React Flow + Framer Motion + Recharts）。
-  - [ ] 在 `backend/adapters/models.py` 與 `backend/core/broker_base.py` 定義統一資料模型：共用事件規格、標準 `OrderRequest`（必帶 `client_order_id`）、`Broker` 抽象介面與 `Reconciler` 介面。
+  - [x] 初始化 Git 儲存庫與 `.gitignore`（強制排除 `.env`、`*.db`、`node_modules`、`.venv`）。
+  - [x] 建立 `backend/`（Python 3.11+、FastAPI、Pydantic v2、aiosqlite）與 `frontend/`（Next.js + Tailwind + Zustand + React Flow + Framer Motion + Recharts）。
+  - [x] 在 `backend/adapters/models.py` 與 `backend/core/broker_base.py` 定義統一資料模型：共用事件規格、標準 `OrderRequest`（必帶 `client_order_id`）、`Broker` 抽象介面與 `Reconciler` 介面。
 - **驗收標準（DoD）**：前後端可各自一鍵啟動，`GET /health` 正常回傳模式與狀態。
 
 ---
 
-### Phase 1：會動的多 Agent 視覺化控制台（Mock 驅動閉環，預估 2～3 天）
+### Phase 1：會動的多 Agent 視覺化控制台（Mock 驅動閉環，預估 2～3 天）✅ 已完成
 **目標**：**零 API 成本**先把多 Agent 決策動畫、工單互動、Kill Switch 與斷線恢復跑通，確認所有決策過程都一目了然。
 - **任務清單**：
-  - [ ] 後端實作 `event_bus.py`、`database.py`、`server.py`（`GET /api/snapshot`、`WS /ws`、`POST /api/tickets/{id}/approve|reject`、`POST /api/kill-switch`）。
-  - [ ] 後端實作 `mock_runner.py`：每 5 秒模擬完整多 Agent 決策流（觸發 → 分析 → 多空辯論 → 主腦提案 → 風控通過/攔截 → 工單或自動模擬成交）與即時價格跳動。
-  - [ ] 前端實作 `useBotStore.ts`（開啟／重整網頁先拉 `GET /api/snapshot`，WS 斷線自動指數退避重連）。
-  - [ ] 前端實作 5 大動畫區塊：`ModeBanner`、`PipelineFlow`（點擊節點展開該 Agent 推理摘要）、`TicketModal`、`PositionCard`、`LiveFeed`、`EquityHeader`（含當日 LLM 花費計數）。
+  - [x] 後端實作 `event_bus.py`、`database.py`、`server.py`（`GET /api/snapshot`、`WS /ws`、`POST /api/tickets/{id}/approve|reject`、`POST /api/kill-switch`）。
+  - [x] 後端實作 `mock_runner.py`：每 5 秒模擬完整多 Agent 決策流（觸發 → 分析 → 多空辯論 → 主腦提案 → 風控通過/攔截 → 工單或自動模擬成交）與即時價格跳動。
+  - [x] 前端實作 `useBotStore.ts`（開啟／重整網頁先拉 `GET /api/snapshot`，WS 斷線自動指數退避重連）。
+  - [x] 前端實作 6 大動畫區塊：`ModeBanner`、`PipelineFlow`（點擊節點展開該 Agent 推理摘要）、`TicketModal`、`PositionCard`、`LiveFeed`、`EquityHeader`（含當日 LLM 花費計數）與 `TradeHistory`（每筆成交紀錄）。
 - **驗收標準（DoD）**：
   - 按 `F5` 重整網頁後，餘額、持倉、歷史日誌與待審工單**完全不遺失**。
   - 點擊 `Kill Switch` 立即停止引擎推播；風控攔截時流程圖亮紅燈並顯示白話原因。
 
 ---
 
-### Phase 2：接入 CEX 真實行情 + 3-Agent 管線 + 熔斷器 + Telegram 告警（預估 4～5 天）
-**目標**：把假資料換成 **Binance / Bybit Testnet 真實免費行情** 與 **真實便宜模型**，跑通 24 小時穩定模擬盤。
+### Phase 2：接入 CEX 真實行情 + 3-Agent 管線 + 熔斷器 + Telegram 告警（預估 4～5 天）✅ 核心已完成
+**目標**：把假資料換成 **Binance.US 真實免費行情** 與 **真實便宜模型（`gemini-2.5-flash`）**，跑通 24 小時穩定模擬盤。
 - **任務清單**：
-  - [ ] 實作 `adapters/cex_plugin.py`（使用 `ccxt.async_support`，抓取即時行情、K 線與交易對 `min_notional`，確保完全非同步不阻塞 WS）。
-  - [ ] 實作 `agents/trigger.py`（純 Python 異動濾網）與 `analysts.py` / `debate.py` / `chief.py` / `orchestrator.py`（使用 Gemini Flash / GPT-4o-mini 等低成本模型 + Pydantic Structured Output，記錄每次 Token 與美金成本到 SQLite `agent_runs`）。
-  - [ ] 實作 `core/risk_manager.py`：單筆風險上限、總倉位上限、`min_notional` 檢查、重複持倉阻擋、**單日虧損熔斷**、**連續 API 失敗熔斷**、**每日 LLM 預算熔斷**。
-  - [ ] 實作 `core/paper_broker.py`（含手續費／滑價模擬、停利停損自動平倉、**後端重啟自動從 SQLite 恢復持倉**）與反思記憶（平倉寫入教訓供 `chief.py` 讀取）。
-  - [ ] 實作 `core/notifier.py`：接入 Telegram Bot，成交／停損／熔斷自動推播手機，並支援 `/status` 與 `/stop` 遠端緊急停機。
+  - [x] 實作 `adapters/cex_plugin.py`（使用 `ccxt.async_support` 預設 `binanceus`，抓取即時行情、K 線與交易對 `min_notional`，確保完全非同步不阻塞 WS）。
+  - [x] 實作 `agents/trigger.py`（純 Python 異動濾網）與 `llm_client.py` / `orchestrator.py`（使用 `gemini-2.5-flash` + Pydantic Structured Output，記錄每次 Token 與美金成本到 SQLite `agent_runs`）。
+  - [x] 實作 `core/risk_manager.py`：單筆風險上限、總倉位上限、`min_notional` 檢查、重複持倉阻擋、**單日虧損熔斷**、**連續 API 失敗熔斷**、**每日 LLM 預算熔斷**。
+  - [x] 實作 `core/paper_broker.py`（停利停損自動平倉、**後端重啟自動從 SQLite 恢復持倉**）與反思記憶（平倉紀錄供主腦讀取）。
+  - [x] 實作 `core/notifier.py`：接入 Telegram Bot，待審工單／成交／停損／熔斷自動推播手機，並支援雙向遠端指令（`/status`、`/stop`、`/resume`、`/help`）。
+  - [x] 建立長時掛機健康監控（`/health` 回報 Uptime / WS 連線數 / DB 大小）與一鍵健檢腳本 `backend/scripts/soak_check.py`（待實際持續掛機滿 48 小時完成最終長跑觀察）。
 - **驗收標準（DoD）**：
   - 後端連續掛機 48 小時不崩潰、WS 不斷線、無記憶體洩漏。
   - 強制殺掉並重啟後端，持倉與餘額完整恢復；低預算與單日虧損熔斷測試均正確觸發並送出 Telegram 通知。
