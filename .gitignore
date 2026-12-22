@@ -1,0 +1,43 @@
+# Secrets & environment variables (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+
+# Local databases & runtime logs
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+var/
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node.js & Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

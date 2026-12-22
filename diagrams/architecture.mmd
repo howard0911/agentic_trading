@@ -1,0 +1,54 @@
+graph TD
+  subgraph External_Markets
+    CEX["主流交易所 CEX\n(Binance / Bybit)"]
+    PM["預測市場 + 新聞源\n(Polymarket + News)"]
+  end
+
+  subgraph Python_Backend
+    ENV[".env 鎖定模式與金鑰\n(TRADING_MODE=paper/live)"]
+    TRIGGER["免費濾網 trigger.py\n(無異動不叫 LLM)"]
+    CEX_AG["CEX 分析 Agent\n(僅掛載 ccxt 插件)"]
+    PM_AG["Polymarket 分析 Agent\n(僅掛載新聞/賠率插件)"]
+    DEBATE["多空 1 輪辯論\n(Bull vs Bear Agent)"]
+    CHIEF["決策主腦 Chief Agent\n(輸出 JSON + 讀取復盤記憶)"]
+    RISK["純程式風控 RiskManager\n(一票否決 + LLM 預算上限)"]
+    GATE["執行閘門 Execution Gate\n(PumpDesk 工單核准 / PaperBroker)"]
+    DB["SQLite 帳本與記憶\n(持倉 / 成交 / agent_runs)"]
+    BUS["EventBus + server.py\n(FastAPI REST Snapshot + WS)"]
+  end
+
+  subgraph NextJS_Frontend
+    STORE["Zustand 狀態中心\n(Snapshot + WS 增量)"]
+    PIPE["多 Agent 決策流水線\n(React Flow 並行發光)"]
+    TICKET["工單審核 & Kill Switch\n(核准 / 拒絕 / 緊急暫停)"]
+    POS["持倉安全帶 + 資金儀表\n(Framer Motion + Recharts)"]
+    FEED["白話日誌 & 辯論紀錄\n(LiveFeed)"]
+  end
+
+  CEX -->|即時行情| TRIGGER
+  PM -->|賠率與新聞| TRIGGER
+  ENV -.->|僅本地讀取| GATE
+
+  TRIGGER -->|CEX 異動| CEX_AG
+  TRIGGER -->|事件異動| PM_AG
+  CEX_AG -->|技術報告| DEBATE
+  PM_AG -->|勝率報告| DEBATE
+  DEBATE -->|正反論點| CHIEF
+  DB -.->|過去失誤復盤| CHIEF
+  CHIEF -->|提案 JSON| RISK
+
+  RISK -->|核准| GATE
+  RISK -->|紅燈攔截| BUS
+  GATE -->|寫入成交與復盤| DB
+  GATE -->|工單待審/成交事件| BUS
+  DEBATE -->|推播辯論內容| BUS
+  CHIEF -->|推播決策理由| BUS
+
+  DB -.->|重整網頁初始快照| BUS
+  BUS -->|WebSocket 事件流 + REST Snapshot| STORE
+  TICKET -->|REST: 核准工單 / Kill Switch| BUS
+
+  STORE --> PIPE
+  STORE --> TICKET
+  STORE --> POS
+  STORE --> FEED

@@ -1,0 +1,45 @@
+sequenceDiagram
+  autonumber
+  participant M as 雙市場<br/>(CEX / Polymarket)
+  participant T as 免費濾網 +<br/>市場專屬 Agent
+  participant D as 多空辯論<br/>(Bull vs Bear)
+  participant C as 決策主腦<br/>(Chief + 記憶)
+  participant R as 純程式風控<br/>(RiskManager)
+  participant G as 執行閘門<br/>(工單 / PaperBroker)
+  participant UI as 前端控制台<br/>(EventBus + WS + 動畫)
+
+  Note over UI,G: 0. 網頁開啟或重整 (防狀態清空)
+  UI->>G: REST: GET /api/snapshot (餘額 / 持倉 / 最近事件)
+  G-->>UI: 回傳完整初始快照
+
+  Note over M,T: 1. 免費濾網與工具隔離分析
+  M->>T: 推播最新報價 / 賠率 / 新聞
+  T->>T: 純 Python 濾網檢查 (無異動直接跳過，省 90% API 費)
+  T->>UI: WS: AGENT_START (對應市場節點發光)
+  T->>D: 市場專屬 Agent 輸出結構化報告 (CEX 或 Polymarket)
+
+  Note over D,C: 2. 多空 1 輪辯論與主腦決策
+  D->>D: Bull 找看多理由 / Bear 找風險反駁 (限 1 輪防燒錢)
+  D->>UI: WS: AGENT_DEBATE (前端顯示正反論點與 Token 成本)
+  D->>C: 提交正反辯論摘要
+  C->>C: 讀取 SQLite 過去復盤記憶，輸出 JSON 提案
+  C->>R: 送審交易提案 (標的、方向、信心度、理由)
+
+  Note over R,UI: 3. 純程式風控鐵律與執行分支
+  alt 通過風控 (倉位 / min_notional / 每日虧損 / 預算皆合格)
+    R->>G: 核准進入執行閘門
+    alt 工單模式 (借鏡 PumpDesk)
+      G->>UI: WS: TICKET_PENDING (彈出交易預覽卡)
+      UI->>G: REST: 使用者點擊「核准」
+      G->>G: PaperBroker 模擬成交並寫入 SQLite + agent_runs
+    else 自動模擬盤模式
+      G->>G: PaperBroker 直接模擬成交並寫入 SQLite + agent_runs
+    end
+    G->>UI: WS: ORDER_FILLED (流程圖綠燈 + 新增持倉卡片 + 餘額滾動)
+  else 觸發風控攔截 (如單筆風險 > 10% 或達每日上限)
+    R->>UI: WS: STEP_BLOCKED (流程圖紅燈 + LiveFeed 白話攔截原因)
+  end
+
+  Note over M,UI: 4. 持續監控與緊急煞車
+  M-->>UI: WS: PRICE_TICK (PositionCard 游標滑動，近紅線警示)
+  UI->>T: REST: 點擊「Kill Switch 緊急暫停」(實盤開關鎖死於 .env)
