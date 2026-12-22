@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     polymarket_top_limit: int = 3
     polymarket_min_liquidity: float = 10000.0
     groq_api_key: str = ""
-    groq_model: str = "openai/gpt-oss-120b"
+    groq_model: str = "openai/gpt-oss-20b"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     initial_balance: float = 1000.0
