@@ -1,0 +1,135 @@
+<h1 align="center">Agentic Trading Desk</h1>
+
+<p align="center">
+  <strong>24/7 雙市場（加密貨幣 CEX + Polymarket 預測市場）Multi-Agent 自動交易與即時動畫監控控制台</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/語言-繁體中文-0ea5e9?style=for-the-badge" alt="繁體中文" />
+  <a href="./README.en.md">
+    <img src="https://img.shields.io/badge/Language-Switch%20to%20English-1e293b?style=for-the-badge" alt="Switch to English" />
+  </a>
+</p>
+
+---
+
+## 我想做什麼？（專案目標）
+
+大多數自動交易機器人對新手來說都像一個「黑盒子」——只會吐出冰冷的終端機 Log，根本看不懂 Bot 為什麼買、為什麼沒買，也擔心 AI 產生幻覺亂下單。
+
+**Agentic Trading Desk** 的目標，是打造一套**新手看得懂、同時具備 24/7 實盤安全底線**的雙市場自動化交易系統：
+
+1. **雙市場同台運作**：將**主流加密貨幣交易所（CEX，預設 Binance.US）**與**預測市場（Polymarket）**做成可插拔插件，共享同一套帳戶淨值、帳本與風控。
+2. **把 AI 思考過程演給你看**：用會發光的即時網頁動畫，完整呈現「免費濾網 → 市場分析師 → 多空 1 輪辯論 → 決策主腦 → 純程式風控 → 工單／自動下單」每一步。
+3. **確定性安全底線**：LLM 只負責產出結構化提案 JSON，**永遠無權直接下單或繞過停損**；實盤開關鎖死在後端 `.env`（預設 `paper` 模擬盤），網頁端只提供人工核准工單與緊急煞車（Kill Switch）。
+
+---
+
+## 核心特色
+
+- **4 大新手看得懂的即時動畫介面**
+  - **發光決策流水線（React Flow）**：即時亮燈顯示目前執行到哪個 Agent，點擊任一節點即可展開白話推理摘要；被風控攔截時亮紅燈並說明原因。
+  - **持倉安全帶（Framer Motion）**：用橫向紅（停損）／綠（停利）進度條與即時滑動游標顯示持倉狀態，支援 CEX 幣價與 Polymarket 二元合約（`$0.01–$0.99`、YES/NO 標籤、到期倒數）。
+  - **白話即時日誌與成交紀錄**：以中文事件卡片取代冰冷 Log，並支援自訂日期區間清除歷史紀錄與帳戶重置。
+  - **雙市場即時行情與淨值儀表板（Recharts）**：每 3 秒更新 Binance.US 幣價、每 15 秒更新 Polymarket 熱門預測市場賠率，點任一項目「分析」即可立刻喚醒多 Agent 辯論。
+- **低成本 LLM 分層架構**
+  - 免費 Python 異動濾網先過濾無聊盤面，不浪費 API 額度。
+  - 主力使用 **Groq Free Tier（`openai/gpt-oss-20b`，`$0.00`）**，異常時自動降級至 **Google Gemini（`gemini-3.5-flash-lite`）**。
+- **純 Python 風控鐵律與多層熔斷**
+  - 單筆倉位上限（10%）、雙市場合併總曝險上限（50%）、`min_notional` 檢查、重複持倉阻擋、Polymarket `$0.01–$0.99` 邊界檢查。
+  - 單日最大虧損熔斷（`-5%`）、連續 API 失敗熔斷、每日 LLM 預算上限熔斷。
+- **Telegram 雙向遠端監控**
+  - 待審工單、成交、自動平倉與熔斷即時推播至手機，並支援遠端指令：`/status`、`/stop`、`/resume`、`/help`。
+
+---
+
+## 系統架構與資料流
+
+借鏡 4 個開源設計：**工具隔離（`solana-agent-kit` V2）**、**工單閘門與安全邊界（`PumpDesk`）**、**固定管線 1 輪辯論 + SQLite 反思記憶（`TradingAgents`）**、**預測市場獨立情報分析（`Polymarket Agents`）**。
+
+### 系統架構圖
+![System Architecture](./diagrams/architecture.png)
+
+### 即時資料流圖
+![Realtime Dataflow](./diagrams/dataflow.png)
+
+---
+
+## 專案結構
+
+```text
+small_auto_trade/
+├── diagrams/                     # 架構圖與資料流圖 (.mmd / .svg / .png / .excalidraw)
+├── roadmap.md                    # 完整分階段實作路線圖
+├── backend/                      # Python 3.11+ / FastAPI / SQLite / WebSocket
+│   ├── adapters/
+│   │   ├── models.py             # 統一 Pydantic 資料模型
+│   │   ├── cex_plugin.py         # Binance.US 免費公開行情與指標 (ccxt.async_support)
+│   │   └── polymarket_plugin.py  # Polymarket Gamma/CLOB 免費公開賠率 + Google News RSS
+│   ├── agents/
+│   │   ├── trigger.py            # 免費 Python 雙市場異動濾網
+│   │   ├── llm_client.py         # Groq 主力 → Gemini 備援 結構化輸出用戶端
+│   │   └── orchestrator.py       # 雙市場多 Agent 管線協調器
+│   ├── core/
+│   │   ├── risk_manager.py       # 純 Python 確定性風控與熔斷器
+│   │   ├── paper_broker.py       # 模擬盤帳本、工單審核與觸價自動平倉
+│   │   ├── database.py           # 非同步 SQLite (WAL) 持久化與復盤記憶
+│   │   ├── event_bus.py          # WebSocket 事件廣播匯流排
+│   │   └── notifier.py           # Telegram 告警推播與雙向遠端指令
+│   ├── scripts/soak_check.py     # 長時掛機健康檢查腳本
+│   └── server.py                 # FastAPI REST + WebSocket 伺服器
+└── frontend/                     # Next.js 15 / Tailwind / Zustand / React Flow / Framer Motion
+    └── src/
+        ├── store/useBotStore.ts  # 啟動快照恢復 + WS 指數退避重連
+        └── components/           # ModeBanner, EquityHeader, MarketTickerBar, PipelineFlow,
+                                  # TicketModal, PositionCard, LiveFeed, TradeHistory
+```
+
+---
+
+## 快速開始（Quick Start）
+
+### 1. 環境需求
+- Python 3.11+（建議使用 [`uv`](https://docs.astral.sh/uv/)）
+- Node.js 20+ 與 `npm`
+
+### 2. 設定後端環境變數
+```bash
+cd backend
+cp .env.example .env
+```
+在 `backend/.env` 中填入你的免費 `GROQ_API_KEY`（選填 `GEMINI_API_KEY` 作為備援、`TELEGRAM_BOT_TOKEN` 與 `TELEGRAM_CHAT_ID` 啟用手機推播）。
+> 預設 `TRADING_MODE=paper`，完全使用免費公開行情與本地模擬帳本，不會動用真實資金。
+
+### 3. 啟動後端（Port 8000）
+```bash
+cd backend
+uv sync
+uv run uvicorn server:app --host 127.0.0.1 --port 8000 --reload
+```
+
+### 4. 啟動前端（Port 3000）
+```bash
+cd frontend
+npm install
+npm run dev
+```
+打開瀏覽器前往 **http://localhost:3000** 即可開始使用。
+
+---
+
+## 開發進度（Roadmap）
+
+詳細規劃請見 [roadmap.md](./roadmap.md)：
+
+- [x] **Phase 0**：專案骨架、統一資料模型與 Broker 抽象層
+- [x] **Phase 1**：Mock 驅動的完整多 Agent 視覺化控制台與工單閉環
+- [x] **Phase 2**：接入 Binance.US 真實行情、Groq/Gemini 多 Agent 管線、純 Python 熔斷器與 Telegram 雙向指令
+- [x] **Phase 3**：外掛 Polymarket 預測市場（Gamma/CLOB 免費公開行情 + Google News Superforecasting 勝率分析 + 雙市場統一風控）
+- [ ] **Phase 4**：24/7 全自動實盤上線（`LiveBroker`、交易所原生硬停損、開機斷線對帳、登入驗證與 Docker VPS 部署）
+
+---
+
+## 免責聲明
+
+本專案目前預設運行於模擬盤（`TRADING_MODE=paper`），僅供學習、研究與系統架構驗證使用，不構成任何投資建議。加密貨幣與預測市場交易具有高風險，未來若啟用實盤模式，請務必自行評估風險與所在地法規限制。
