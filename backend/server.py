@@ -24,7 +24,11 @@ from adapters.models import (
     new_id,
     utc_now_iso,
 )
-from agents.llm_client import GeminiStructuredClient
+from agents.llm_client import (
+    GeminiStructuredClient,
+    GroqStructuredClient,
+    TieredLlmClient,
+)
 from agents.orchestrator import LiveCexOrchestrator
 from core.database import Database
 from core.event_bus import EventBus
@@ -41,6 +45,8 @@ class Settings(BaseSettings):
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
     cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     initial_balance: float = 1000.0
@@ -61,7 +67,9 @@ db = Database(Path(settings.db_path))
 bus = EventBus(db)
 broker = PaperBroker(db, bus)
 notifier = TelegramNotifier(settings.telegram_bot_token, settings.telegram_chat_id)
-llm_client = GeminiStructuredClient(settings.gemini_api_key, settings.gemini_model)
+groq_client = GroqStructuredClient(settings.groq_api_key, settings.groq_model)
+gemini_client = GeminiStructuredClient(settings.gemini_api_key, settings.gemini_model)
+llm_client = TieredLlmClient(groq=groq_client, gemini=gemini_client)
 
 symbols = [s.strip() for s in settings.cex_symbols.split(",") if s.strip()]
 risk_config = RiskConfig(
@@ -222,7 +230,11 @@ async def health() -> dict[str, object]:
         "mode": settings.trading_mode.value,
         "engine_mode": settings.engine_mode,
         "cex_exchange": settings.cex_exchange,
-        "llm_model": settings.gemini_model,
+        "llm_order": ["groq", "gemini"],
+        "groq_ready": llm_client.groq_enabled,
+        "groq_model": settings.groq_model,
+        "gemini_ready": llm_client.gemini_enabled,
+        "llm_model": llm_client.model,
         "llm_ready": llm_client.enabled,
         "telegram_ready": notifier.enabled,
         "paused": runner.paused,

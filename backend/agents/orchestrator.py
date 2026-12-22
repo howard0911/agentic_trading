@@ -24,7 +24,7 @@ from adapters.models import (
     new_id,
     utc_now_iso,
 )
-from agents.llm_client import GeminiStructuredClient
+from agents.llm_client import TieredLlmClient
 from agents.trigger import evaluate_cex_trigger
 from core.database import Database
 from core.event_bus import EventBus
@@ -63,7 +63,7 @@ class LiveCexOrchestrator:
         bus: EventBus,
         broker: PaperBroker,
         cex: CexPlugin,
-        llm: GeminiStructuredClient,
+        llm: TieredLlmClient,
         notifier: TelegramNotifier,
         symbols: list[str],
         risk_config: RiskConfig,
@@ -197,7 +197,7 @@ class LiveCexOrchestrator:
             if not self._llm.enabled:
                 msg = (
                     f"已取得真實 {self._cex.exchange_id.upper()} {symbol} 報價 ${snapshot.price:,.2f}，"
-                    "但尚未在 backend/.env 設定 GEMINI_API_KEY，無法呼叫 Gemini 2.5 Flash。"
+                    "但尚未在 backend/.env 設定 GROQ_API_KEY 或 GEMINI_API_KEY。"
                 )
                 await self._set_node("cex_analyst", NodeStatus.BLOCKED, msg, "缺少金鑰", None, 0.0)
                 return
@@ -234,7 +234,7 @@ class LiveCexOrchestrator:
                 new_id("run"),
                 symbol,
                 "cex_analyst",
-                self._llm.model,
+                analyst_res.model_used,
                 analyst_res.parsed.summary_zh,
                 analyst_res.input_tokens,
                 analyst_res.output_tokens,
@@ -243,7 +243,7 @@ class LiveCexOrchestrator:
             await self._set_node(
                 "cex_analyst",
                 NodeStatus.PASSED,
-                f"[{analyst_res.parsed.bias}] {analyst_res.parsed.summary_zh}",
+                f"[{analyst_res.parsed.bias} · {analyst_res.model_used}] {analyst_res.parsed.summary_zh}",
                 "CEX 分析師",
                 None,
                 analyst_res.cost_usd,
@@ -270,11 +270,11 @@ class LiveCexOrchestrator:
                 await self._report_llm_error("bull", symbol, exc)
                 return
             await self._db.save_agent_run(
-                new_id("run"), symbol, "bull", self._llm.model, bull_res.parsed.argument_zh,
+                new_id("run"), symbol, "bull", bull_res.model_used, bull_res.parsed.argument_zh,
                 bull_res.input_tokens, bull_res.output_tokens, bull_res.cost_usd,
             )
             await self._db.save_agent_run(
-                new_id("run"), symbol, "bear", self._llm.model, bear_res.parsed.argument_zh,
+                new_id("run"), symbol, "bear", bear_res.model_used, bear_res.parsed.argument_zh,
                 bear_res.input_tokens, bear_res.output_tokens, bear_res.cost_usd,
             )
             await self._set_node("bull", NodeStatus.PASSED, bull_res.parsed.argument_zh, "多方辯手", None, bull_res.cost_usd)
@@ -308,13 +308,13 @@ class LiveCexOrchestrator:
                 return
             decision = chief_res.parsed
             await self._db.save_agent_run(
-                new_id("run"), symbol, "chief", self._llm.model, decision.reason_zh,
+                new_id("run"), symbol, "chief", chief_res.model_used, decision.reason_zh,
                 chief_res.input_tokens, chief_res.output_tokens, chief_res.cost_usd,
             )
             await self._set_node(
                 "chief",
                 NodeStatus.PASSED,
-                f"[{decision.action}] {decision.reason_zh}（信心 {int(decision.confidence * 100)}%）",
+                f"[{decision.action} · {chief_res.model_used}] {decision.reason_zh}（信心 {int(decision.confidence * 100)}%）",
                 "決策主腦",
                 decision.confidence,
                 chief_res.cost_usd,
