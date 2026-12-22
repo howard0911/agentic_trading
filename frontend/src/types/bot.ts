@@ -33,6 +33,7 @@ export interface Position {
   status: PositionStatus;
   opened_at: string;
   closed_at: string | null;
+  expires_at?: string | null;
 }
 
 export interface ExecutionTicket {
@@ -52,6 +53,7 @@ export interface ExecutionTicket {
   chief_reason: string;
   status: TicketStatus;
   created_at: string;
+  expires_at?: string | null;
 }
 
 export interface PipelineNodeState {
@@ -75,6 +77,21 @@ export interface MarketQuote {
   change_24h_pct: number;
   high_24h: number;
   low_24h: number;
+  updated_at: string;
+}
+
+export interface PolymarketQuote {
+  market_id: string;
+  slug: string;
+  question: string;
+  yes_token_id: string;
+  no_token_id: string;
+  yes_price: number;
+  no_price: number;
+  spread: number;
+  volume_24h: number;
+  liquidity: number;
+  end_date: string | null;
   updated_at: string;
 }
 
@@ -133,4 +150,5 @@ export interface SnapshotResponse {
   equity_curve: EquityPoint[];
   trade_history: TradeRecord[];
   market_quotes: MarketQuote[];
+  polymarket_quotes?: PolymarketQuote[];
 }

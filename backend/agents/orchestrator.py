@@ -19,13 +19,15 @@ from adapters.models import (
     OrderRequest,
     PipelineNodeId,
     PipelineNodeState,
+    PolymarketQuote,
     TicketStatus,
     TradeSide,
     new_id,
     utc_now_iso,
 )
+from adapters.polymarket_plugin import PolymarketMarketSnapshot, PolymarketPlugin
 from agents.llm_client import TieredLlmClient
-from agents.trigger import evaluate_cex_trigger
+from agents.trigger import evaluate_cex_trigger, evaluate_polymarket_trigger
 from core.database import Database
 from core.event_bus import EventBus
 from core.notifier import TelegramNotifier
@@ -54,8 +56,24 @@ class ChiefDecision(BaseModel):
     reason_zh: str = Field(description="Plain Traditional Chinese explanation in 1-2 sentences.")
 
 
+class PmAnalystReport(BaseModel):
+    estimated_yes_prob: float = Field(ge=0.01, le=0.99)
+    recommended_side: Literal["YES", "NO", "HOLD"]
+    edge_pct: float
+    summary_zh: str = Field(description="Plain Traditional Chinese Superforecasting summary in 1-2 sentences.")
+
+
+class PmChiefDecision(BaseModel):
+    action: Literal["YES", "NO", "HOLD"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    size_usd: float = Field(ge=0.0)
+    stop_loss_price: float = Field(ge=0.01, le=0.98)
+    take_profit_price: float = Field(ge=0.02, le=0.99)
+    reason_zh: str = Field(description="Plain Traditional Chinese explanation in 1-2 sentences.")
+
+
 class LiveCexOrchestrator:
-    """Runs real Binance.US market feeds + 3-Agent Gemini pipeline + pure-Python RiskManager."""
+    """Runs real Binance.US + Polymarket feeds, 3-Agent LLM pipeline, and pure-Python RiskManager."""
 
     def __init__(
         self,
@@ -63,25 +81,34 @@ class LiveCexOrchestrator:
         bus: EventBus,
         broker: PaperBroker,
         cex: CexPlugin,
+        polymarket: PolymarketPlugin | None,
         llm: TieredLlmClient,
         notifier: TelegramNotifier,
         symbols: list[str],
+        pm_top_limit: int,
+        pm_min_liquidity_usd: float,
         risk_config: RiskConfig,
     ) -> None:
         self._db = db
         self._bus = bus
         self._broker = broker
         self._cex = cex
+        self._polymarket = polymarket
         self._llm = llm
         self._notifier = notifier
         self._symbols = symbols
+        self._pm_top_limit = pm_top_limit
+        self._pm_min_liquidity_usd = pm_min_liquidity_usd
         self._risk_config = risk_config
         self.paused = False
         self.execution_mode = ExecutionMode.TICKET
         self.pipeline: dict[PipelineNodeId, PipelineNodeState] = make_idle_pipeline()
         self.market_quotes: dict[str, MarketQuote] = {}
+        self.polymarket_quotes: dict[str, PolymarketQuote] = {}
         self._consecutive_api_errors = 0
         self._symbol_cursor = 0
+        self._pm_cursor = 0
+        self._scan_count = 0
         self._run_lock = asyncio.Lock()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -98,9 +125,28 @@ class LiveCexOrchestrator:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
         await self._cex.close()
+        if self._polymarket is not None:
+            await self._polymarket.close()
 
-    async def trigger_now(self, symbol: str | None) -> str:
+    async def trigger_now(self, symbol: str | None, market: MarketType) -> str:
         """Manually run one full real-data multi-agent cycle immediately."""
+        if market == MarketType.POLYMARKET:
+            if self._polymarket is None:
+                raise RuntimeError("Polymarket plugin is disabled.")
+            if not self.polymarket_quotes:
+                quotes = await self._polymarket.fetch_top_quotes(
+                    self._pm_top_limit, self._pm_min_liquidity_usd
+                )
+                for q in quotes:
+                    self.polymarket_quotes[q.market_id] = q
+            pm_ids = list(self.polymarket_quotes.keys())
+            target_id = symbol or (pm_ids[self._pm_cursor % len(pm_ids)] if pm_ids else "")
+            if not target_id:
+                raise RuntimeError("No active Polymarket markets available.")
+            self._pm_cursor += 1
+            await self._run_polymarket_cycle(target_id, force=True)
+            return target_id
+
         target = symbol or self._symbols[self._symbol_cursor % len(self._symbols)]
         self._symbol_cursor += 1
         await self._run_symbol_cycle(target, force=True)
@@ -114,6 +160,7 @@ class LiveCexOrchestrator:
         tag: str,
         confidence: float | None,
         token_cost: float,
+        market: MarketType = MarketType.CEX,
     ) -> None:
         if token_cost > 0:
             daily_cost = await self._db.add_llm_cost(token_cost)
@@ -134,7 +181,7 @@ class LiveCexOrchestrator:
                 id=new_id("evt"),
                 timestamp=node_state.updated_at,
                 type="AGENT_STEP",
-                market=MarketType.CEX,
+                market=market,
                 tag=tag,
                 message=summary,
                 node_id=node_id,
@@ -148,16 +195,16 @@ class LiveCexOrchestrator:
             persist=(status in (NodeStatus.PASSED, NodeStatus.BLOCKED)),
         )
 
-    async def _reset_pipeline(self, symbol: str) -> None:
+    async def _reset_pipeline(self, label: str, market: MarketType = MarketType.CEX) -> None:
         self.pipeline = make_idle_pipeline()
         await self._bus.emit(
             FeedEvent(
                 id=new_id("evt"),
                 timestamp=utc_now_iso(),
                 type="PIPELINE_RESET",
-                market=MarketType.CEX,
+                market=market,
                 tag="即時掃描",
-                message=f"開始掃描 {self._cex.exchange_id.upper()} {symbol}",
+                message=f"開始掃描 {label}",
                 node_id=None,
                 status=None,
                 token_cost=0.0,
@@ -191,7 +238,7 @@ class LiveCexOrchestrator:
                 await self._set_node("trigger", NodeStatus.IDLE, trigger.reason, "免費濾網", None, 0.0)
                 return
 
-            await self._reset_pipeline(symbol)
+            await self._reset_pipeline(f"{self._cex.exchange_id.upper()} {symbol}", MarketType.CEX)
             await self._set_node("trigger", NodeStatus.PASSED, trigger.reason, "免費濾網", None, 0.0)
 
             if not self._llm.enabled:
@@ -340,6 +387,7 @@ class LiveCexOrchestrator:
             equity = await self._broker.compute_equity()
 
             risk = evaluate_trade_risk(
+                market=MarketType.CEX,
                 symbol=symbol,
                 size_usd=size_usd,
                 entry_price=snapshot.price,
@@ -427,16 +475,348 @@ class LiveCexOrchestrator:
                     f"[自動模擬成交] {title} ${size_usd:.0f} @ ${snapshot.price:,.2f}"
                 )
 
+    async def _run_polymarket_cycle(self, market_id: str, force: bool) -> None:
+        if self._polymarket is None or self._run_lock.locked():
+            return
+        async with self._run_lock:
+            try:
+                snapshot = await self._polymarket.fetch_market_snapshot(market_id)
+                self._consecutive_api_errors = 0
+            except Exception as exc:
+                self._consecutive_api_errors += 1
+                logger.warning("Polymarket snapshot failed", extra={"market_id": market_id, "error": str(exc)})
+                await self._set_node(
+                    "trigger",
+                    NodeStatus.BLOCKED,
+                    f"讀取 Polymarket 市場 {market_id} 失敗：{exc}",
+                    "行情異常",
+                    None,
+                    0.0,
+                    market=MarketType.POLYMARKET,
+                )
+                return
+
+            trigger = evaluate_polymarket_trigger(snapshot, self._pm_min_liquidity_usd, force=force)
+            if not trigger.should_wake_llm:
+                await self._set_node(
+                    "trigger", NodeStatus.IDLE, trigger.reason, "免費濾網", None, 0.0, market=MarketType.POLYMARKET
+                )
+                return
+
+            pm_symbol = f"PM-{snapshot.market_id}"
+            await self._reset_pipeline(f"Polymarket: {snapshot.question[:40]}", MarketType.POLYMARKET)
+            await self._set_node(
+                "trigger", NodeStatus.PASSED, trigger.reason, "免費濾網", None, 0.0, market=MarketType.POLYMARKET
+            )
+
+            if not self._llm.enabled:
+                msg = (
+                    f"已取得真實 Polymarket 盤口（YES ${snapshot.yes_price:.2f} / NO ${snapshot.no_price:.2f}），"
+                    "但尚未設定 GROQ_API_KEY 或 GEMINI_API_KEY。"
+                )
+                await self._set_node(
+                    "pm_analyst", NodeStatus.BLOCKED, msg, "缺少金鑰", None, 0.0, market=MarketType.POLYMARKET
+                )
+                return
+
+            _, _, daily_cost = await self._db.get_account_state()
+            if daily_cost >= self._risk_config.daily_llm_budget_usd:
+                msg = (
+                    f"預算熔斷：今日 LLM 花費 ${daily_cost:.4f} 已達上限 "
+                    f"${self._risk_config.daily_llm_budget_usd:.2f}，停止呼叫 AI。"
+                )
+                await self._set_node(
+                    "risk", NodeStatus.BLOCKED, msg, "預算熔斷", None, 0.0, market=MarketType.POLYMARKET
+                )
+                await self._notifier.send(f"[Agentic Trading] {msg}")
+                return
+
+            pm_context = self._format_polymarket_prompt(snapshot)
+
+            # 1. Isolated Polymarket Superforecasting Analyst Agent
+            await self._set_node(
+                "pm_analyst",
+                NodeStatus.RUNNING,
+                f"{self._llm.model} 正在結合新聞與盤口賠率估算真實勝率...",
+                "Polymarket 情報員",
+                None,
+                0.0,
+                market=MarketType.POLYMARKET,
+            )
+            try:
+                pm_res = await self._llm.generate_structured(
+                    system_instruction=(
+                        "You are a calibrated Superforecaster for binary prediction markets (Polymarket). "
+                        "Estimate the true probability of YES (0.01-0.99), compare against market YES price to compute "
+                        "edge_pct = (estimated_yes_prob - yes_price) * 100, and recommend YES, NO, or HOLD. "
+                        "Respond concisely in Traditional Chinese."
+                    ),
+                    user_prompt=f"Analyze this live Polymarket event and recent news:\n{pm_context}",
+                    response_model=PmAnalystReport,
+                )
+            except Exception as exc:
+                await self._report_llm_error("pm_analyst", pm_symbol, exc, MarketType.POLYMARKET)
+                return
+
+            await self._db.save_agent_run(
+                new_id("run"),
+                pm_symbol,
+                "pm_analyst",
+                pm_res.model_used,
+                pm_res.parsed.summary_zh,
+                pm_res.input_tokens,
+                pm_res.output_tokens,
+                pm_res.cost_usd,
+            )
+            await self._set_node(
+                "pm_analyst",
+                NodeStatus.PASSED,
+                (
+                    f"[{pm_res.parsed.recommended_side} · 估計勝率 {int(pm_res.parsed.estimated_yes_prob * 100)}% · "
+                    f"Edge {pm_res.parsed.edge_pct:+.1f}% · {pm_res.model_used}] {pm_res.parsed.summary_zh}"
+                ),
+                "Polymarket 情報員",
+                None,
+                pm_res.cost_usd,
+                market=MarketType.POLYMARKET,
+            )
+
+            # 2. Bull (YES) vs Bear (NO) 1-round parallel debate
+            await self._set_node(
+                "bull", NodeStatus.RUNNING, "多方辯手正在整理支持 YES 的證據...", "多方辯手", None, 0.0, market=MarketType.POLYMARKET
+            )
+            await self._set_node(
+                "bear", NodeStatus.RUNNING, "空方辯手正在尋找反駁與流動性風險...", "空方辯手", None, 0.0, market=MarketType.POLYMARKET
+            )
+            try:
+                bull_res, bear_res = await asyncio.gather(
+                    self._llm.generate_structured(
+                        system_instruction="You argue the strongest concise case for YES on this prediction market in Traditional Chinese.",
+                        user_prompt=f"Event:\n{pm_context}\nAnalyst: {pm_res.parsed.summary_zh}",
+                        response_model=DebateArgument,
+                    ),
+                    self._llm.generate_structured(
+                        system_instruction="You argue the strongest concise case for NO and highlight binary/liquidity risks in Traditional Chinese.",
+                        user_prompt=f"Event:\n{pm_context}\nAnalyst: {pm_res.parsed.summary_zh}",
+                        response_model=DebateArgument,
+                    ),
+                )
+            except Exception as exc:
+                await self._report_llm_error("bull", pm_symbol, exc, MarketType.POLYMARKET)
+                return
+
+            await self._db.save_agent_run(
+                new_id("run"), pm_symbol, "bull", bull_res.model_used, bull_res.parsed.argument_zh,
+                bull_res.input_tokens, bull_res.output_tokens, bull_res.cost_usd,
+            )
+            await self._db.save_agent_run(
+                new_id("run"), pm_symbol, "bear", bear_res.model_used, bear_res.parsed.argument_zh,
+                bear_res.input_tokens, bear_res.output_tokens, bear_res.cost_usd,
+            )
+            await self._set_node(
+                "bull", NodeStatus.PASSED, bull_res.parsed.argument_zh, "多方辯手", None, bull_res.cost_usd, market=MarketType.POLYMARKET
+            )
+            await self._set_node(
+                "bear", NodeStatus.PASSED, bear_res.parsed.argument_zh, "空方辯手", None, bear_res.cost_usd, market=MarketType.POLYMARKET
+            )
+
+            # 3. Chief Agent Decision with SQLite reflective memory
+            await self._set_node(
+                "chief", NodeStatus.RUNNING, "決策主腦正在評估期望值差與倉位風險...", "決策主腦", None, 0.0, market=MarketType.POLYMARKET
+            )
+            lessons = await self._db.list_recent_closed_lessons(5)
+            lessons_text = "\n".join(f"- {item}" for item in lessons) if lessons else "尚無歷史平倉教訓。"
+            balance, initial_balance, daily_cost = await self._db.get_account_state()
+            equity = await self._broker.compute_equity()
+
+            try:
+                chief_res = await self._llm.generate_structured(
+                    system_instruction=(
+                        "You are the Chief Portfolio Manager for a cautious small-account Polymarket desk. "
+                        "Decide YES, NO, or HOLD. If buying YES, entry is yes_price; if buying NO, entry is no_price. "
+                        "Set stop_loss_price strictly below entry (>=0.01) and take_profit_price strictly above entry (<=0.99). "
+                        "Keep size_usd <= 6% of equity and >= $5 when trading. Explain clearly in Traditional Chinese."
+                    ),
+                    user_prompt=(
+                        f"Account equity: ${equity:.2f}, cash: ${balance:.2f}, min_notional: $5.00\n"
+                        f"Event:\n{pm_context}\n"
+                        f"Superforecaster: {pm_res.parsed.summary_zh} (est YES={pm_res.parsed.estimated_yes_prob:.2f}, edge={pm_res.parsed.edge_pct:+.1f}%)\n"
+                        f"YES case: {bull_res.parsed.argument_zh}\n"
+                        f"NO/Risk case: {bear_res.parsed.argument_zh}\n"
+                        f"Recent closed trade lessons:\n{lessons_text}"
+                    ),
+                    response_model=PmChiefDecision,
+                )
+            except Exception as exc:
+                await self._report_llm_error("chief", pm_symbol, exc, MarketType.POLYMARKET)
+                return
+
+            decision = chief_res.parsed
+            await self._db.save_agent_run(
+                new_id("run"), pm_symbol, "chief", chief_res.model_used, decision.reason_zh,
+                chief_res.input_tokens, chief_res.output_tokens, chief_res.cost_usd,
+            )
+            await self._set_node(
+                "chief",
+                NodeStatus.PASSED,
+                f"[{decision.action} · {chief_res.model_used}] {decision.reason_zh}（信心 {int(decision.confidence * 100)}%）",
+                "決策主腦",
+                decision.confidence,
+                chief_res.cost_usd,
+                market=MarketType.POLYMARKET,
+            )
+
+            if decision.action == "HOLD":
+                await self._set_node(
+                    "risk",
+                    NodeStatus.PASSED,
+                    "主腦評估期望值不足，決定觀望（HOLD）。",
+                    "觀望",
+                    decision.confidence,
+                    0.0,
+                    market=MarketType.POLYMARKET,
+                )
+                return
+
+            # 4. Unified Pure-Python RiskManager (CEX + Polymarket combined exposure)
+            side = TradeSide.YES if decision.action == "YES" else TradeSide.NO
+            entry_price = snapshot.yes_price if side == TradeSide.YES else snapshot.no_price
+            stop_loss = round(decision.stop_loss_price, 3)
+            take_profit = round(decision.take_profit_price, 3)
+            size_usd = round(decision.size_usd, 2)
+            open_positions = await self._broker.list_open_positions()
+            balance, initial_balance, daily_cost = await self._db.get_account_state()
+            equity = await self._broker.compute_equity()
+
+            risk = evaluate_trade_risk(
+                market=MarketType.POLYMARKET,
+                symbol=pm_symbol,
+                size_usd=size_usd,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                min_notional_usd=5.0,
+                balance_usd=balance,
+                equity_usd=equity,
+                initial_balance_usd=initial_balance,
+                daily_llm_cost_usd=daily_cost,
+                consecutive_api_errors=self._consecutive_api_errors,
+                open_positions=open_positions,
+                config=self._risk_config,
+            )
+            if not risk.approved:
+                await self._set_node(
+                    "risk", NodeStatus.BLOCKED, risk.reason, "風控攔截", None, 0.0, market=MarketType.POLYMARKET
+                )
+                await self._bus.emit(
+                    FeedEvent(
+                        id=new_id("evt"),
+                        timestamp=utc_now_iso(),
+                        type="STEP_BLOCKED",
+                        market=MarketType.POLYMARKET,
+                        tag="風控攔截",
+                        message=risk.reason,
+                        node_id="risk",
+                        status=NodeStatus.BLOCKED,
+                        token_cost=0.0,
+                        data={},
+                    ),
+                    persist=True,
+                )
+                if risk.circuit_breaker_tripped:
+                    await self._notifier.send(f"[Agentic Trading 熔斷] {risk.reason}")
+                return
+
+            await self._set_node(
+                "risk", NodeStatus.PASSED, risk.reason, "風控通過", None, 0.0, market=MarketType.POLYMARKET
+            )
+
+            # 5. Execution Gate (Ticket Mode vs Auto Paper Mode)
+            client_order_id = new_id("ord")
+            title = f"Polymarket: {snapshot.question[:72]} ({side.value})"
+            if self.execution_mode == ExecutionMode.TICKET:
+                ticket = ExecutionTicket(
+                    id=new_id("tkt"),
+                    client_order_id=client_order_id,
+                    market=MarketType.POLYMARKET,
+                    symbol=pm_symbol,
+                    title=title,
+                    side=side,
+                    entry_price=entry_price,
+                    size_usd=size_usd,
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                    confidence=decision.confidence,
+                    bull_summary=bull_res.parsed.argument_zh,
+                    bear_summary=bear_res.parsed.argument_zh,
+                    chief_reason=decision.reason_zh,
+                    status=TicketStatus.PENDING,
+                    created_at=utc_now_iso(),
+                    expires_at=snapshot.end_date,
+                )
+                await self._set_node(
+                    "gate",
+                    NodeStatus.RUNNING,
+                    f"已產生工單 {ticket.id}，等待人工核准...",
+                    "待審工單",
+                    decision.confidence,
+                    0.0,
+                    market=MarketType.POLYMARKET,
+                )
+                await self._broker.create_ticket(ticket)
+                await self._notifier.send(
+                    f"[待審工單] {title} ${size_usd:.0f} @ ${entry_price:.2f} (SL ${stop_loss:.2f} / TP ${take_profit:.2f})"
+                )
+            else:
+                order = OrderRequest(
+                    client_order_id=client_order_id,
+                    market=MarketType.POLYMARKET,
+                    symbol=pm_symbol,
+                    title=title,
+                    side=side,
+                    entry_price=entry_price,
+                    size_usd=size_usd,
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                    reason=decision.reason_zh,
+                    expires_at=snapshot.end_date,
+                )
+                await self._broker.place_order(order)
+                await self._set_node(
+                    "gate",
+                    NodeStatus.PASSED,
+                    f"自動模擬成交：{pm_symbol} ({side.value}) ${size_usd:.0f} @ ${entry_price:.2f}",
+                    "自動成交",
+                    decision.confidence,
+                    0.0,
+                    market=MarketType.POLYMARKET,
+                )
+                await self._notifier.send(
+                    f"[自動模擬成交] {title} ${size_usd:.0f} @ ${entry_price:.2f}"
+                )
+
     async def _scan_loop(self) -> None:
         await asyncio.sleep(3.0)
         while True:
-            if not self.paused and self._symbols:
-                symbol = self._symbols[self._symbol_cursor % len(self._symbols)]
-                self._symbol_cursor += 1
-                await self._run_symbol_cycle(symbol, force=False)
+            if not self.paused:
+                self._scan_count += 1
+                if (
+                    self._polymarket is not None
+                    and self.polymarket_quotes
+                    and self._scan_count % 3 == 0
+                ):
+                    pm_ids = list(self.polymarket_quotes.keys())
+                    target_id = pm_ids[self._pm_cursor % len(pm_ids)]
+                    self._pm_cursor += 1
+                    await self._run_polymarket_cycle(target_id, force=False)
+                elif self._symbols:
+                    symbol = self._symbols[self._symbol_cursor % len(self._symbols)]
+                    self._symbol_cursor += 1
+                    await self._run_symbol_cycle(symbol, force=False)
             await asyncio.sleep(60.0)
 
     async def _price_tick_loop(self) -> None:
+        tick_count = 0
         while True:
             try:
                 quotes_list: list[MarketQuote] = []
@@ -448,19 +828,36 @@ class LiveCexOrchestrator:
                     except Exception as exc:
                         logger.warning("Market ticker failed", extra={"symbol": sym, "error": str(exc)})
 
-                if quotes_list:
+                if self._polymarket is not None and tick_count % 5 == 0:
+                    try:
+                        pm_list = await self._polymarket.fetch_top_quotes(
+                            self._pm_top_limit, self._pm_min_liquidity_usd
+                        )
+                        if pm_list:
+                            self.polymarket_quotes = {q.market_id: q for q in pm_list}
+                    except Exception as exc:
+                        logger.warning("Polymarket ticker failed", extra={"error": str(exc)})
+
+                tick_count += 1
+
+                if quotes_list or self.polymarket_quotes:
                     await self._bus.emit(
                         FeedEvent(
                             id=new_id("mkt"),
                             timestamp=utc_now_iso(),
                             type="MARKET_TICK",
-                            market=MarketType.CEX,
+                            market=MarketType.SYSTEM,
                             tag="即時行情",
-                            message="更新市場報價",
+                            message="更新雙市場報價",
                             node_id=None,
                             status=None,
                             token_cost=0.0,
-                            data={"quotes": [q.model_dump() for q in quotes_list]},
+                            data={
+                                "quotes": [q.model_dump() for q in quotes_list],
+                                "polymarket_quotes": [
+                                    q.model_dump() for q in self.polymarket_quotes.values()
+                                ],
+                            },
                         ),
                         persist=False,
                     )
@@ -468,22 +865,38 @@ class LiveCexOrchestrator:
                 if not self.paused:
                     positions = await self._broker.list_open_positions()
                     for pos in positions:
-                        if pos.market != MarketType.CEX:
-                            continue
-                        try:
-                            cached = self.market_quotes.get(pos.symbol)
-                            live_price = (
-                                cached.price
-                                if cached is not None
-                                else await self._cex.fetch_last_price(pos.symbol)
-                            )
-                            updated = await self._broker.mark_position_price(pos.id, live_price)
-                            if updated.status.value == "closed":
-                                await self._notifier.send(
-                                    f"[自動平倉] {updated.symbol} @ ${updated.current_price:,.2f} PnL ${updated.pnl_usd:+.2f}"
+                        if pos.market == MarketType.CEX:
+                            try:
+                                cached = self.market_quotes.get(pos.symbol)
+                                live_price = (
+                                    cached.price
+                                    if cached is not None
+                                    else await self._cex.fetch_last_price(pos.symbol)
                                 )
-                        except Exception as exc:
-                            logger.warning("Live price tick failed", extra={"symbol": pos.symbol, "error": str(exc)})
+                                updated = await self._broker.mark_position_price(pos.id, live_price)
+                                if updated.status.value == "closed":
+                                    await self._notifier.send(
+                                        f"[自動平倉] {updated.symbol} @ ${updated.current_price:,.2f} PnL ${updated.pnl_usd:+.2f}"
+                                    )
+                            except Exception as exc:
+                                logger.warning("Live price tick failed", extra={"symbol": pos.symbol, "error": str(exc)})
+                        elif pos.market == MarketType.POLYMARKET and self._polymarket is not None:
+                            try:
+                                market_id = pos.symbol.removeprefix("PM-")
+                                pm_quote = self.polymarket_quotes.get(market_id)
+                                if pm_quote is not None:
+                                    live_price = (
+                                        pm_quote.yes_price
+                                        if pos.side == TradeSide.YES
+                                        else pm_quote.no_price
+                                    )
+                                    updated = await self._broker.mark_position_price(pos.id, live_price)
+                                    if updated.status.value == "closed":
+                                        await self._notifier.send(
+                                            f"[自動平倉] {updated.symbol} ({updated.side.value}) @ ${updated.current_price:.2f} PnL ${updated.pnl_usd:+.2f}"
+                                        )
+                            except Exception as exc:
+                                logger.warning("Polymarket price tick failed", extra={"symbol": pos.symbol, "error": str(exc)})
             except Exception as exc:
                 logger.warning("Price loop error", extra={"error": str(exc)})
             await asyncio.sleep(3.0)
@@ -493,16 +906,17 @@ class LiveCexOrchestrator:
         node_id: PipelineNodeId,
         symbol: str,
         exc: Exception,
+        market: MarketType = MarketType.CEX,
     ) -> None:
         logger.warning("LLM call failed", extra={"node": node_id, "symbol": symbol, "error": str(exc)})
         msg = f"LLM 呼叫失敗（{self._llm.model}）：{str(exc)[:180]}"
-        await self._set_node(node_id, NodeStatus.BLOCKED, msg, "AI 呼叫異常", None, 0.0)
+        await self._set_node(node_id, NodeStatus.BLOCKED, msg, "AI 呼叫異常", None, 0.0, market=market)
         await self._bus.emit(
             FeedEvent(
                 id=new_id("evt"),
                 timestamp=utc_now_iso(),
                 type="STEP_BLOCKED",
-                market=MarketType.CEX,
+                market=market,
                 tag="AI 呼叫異常",
                 message=msg,
                 node_id=node_id,
@@ -525,4 +939,27 @@ class LiveCexOrchestrator:
             f"RSI(14): {s.rsi14}\n"
             f"Volume Ratio (vs 20-bar avg): {s.volume_ratio}x\n"
             f"Min Notional: ${s.min_notional_usd:.2f}"
+        )
+
+    @staticmethod
+    def _format_polymarket_prompt(s: PolymarketMarketSnapshot) -> str:
+        headlines_block = (
+            "\n".join(f"- {h}" for h in s.news_headlines)
+            if s.news_headlines
+            else "- (No recent headlines returned)"
+        )
+        expiry_text = (
+            f"{s.end_date} ({s.hours_to_expiry:.1f} hours left)"
+            if s.end_date and s.hours_to_expiry is not None
+            else (s.end_date or "Unknown")
+        )
+        return (
+            f"Market ID: {s.market_id}\n"
+            f"Question: {s.question}\n"
+            f"YES Price: ${s.yes_price:.3f} ({s.yes_price * 100:.1f}% implied)\n"
+            f"NO Price: ${s.no_price:.3f} ({s.no_price * 100:.1f}% implied)\n"
+            f"Orderbook Spread: ${s.spread:.3f}\n"
+            f"24h Volume: ${s.volume_24h:,.0f} | Liquidity: ${s.liquidity:,.0f}\n"
+            f"Expiry: {expiry_text}\n"
+            f"Recent News Headlines:\n{headlines_block}"
         )

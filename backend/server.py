@@ -24,6 +24,7 @@ from adapters.models import (
     new_id,
     utc_now_iso,
 )
+from adapters.polymarket_plugin import PolymarketPlugin
 from agents.llm_client import (
     GeminiStructuredClient,
     GroqStructuredClient,
@@ -45,6 +46,9 @@ class Settings(BaseSettings):
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
     cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
+    polymarket_enabled: bool = True
+    polymarket_top_limit: int = 3
+    polymarket_min_liquidity: float = 10000.0
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
     gemini_api_key: str = ""
@@ -85,14 +89,18 @@ if settings.engine_mode == "mock":
     runner = MockMultiAgentRunner(db, bus, broker, settings.daily_llm_budget)
 else:
     cex_plugin = CexPlugin(settings.cex_exchange)
+    pm_plugin = PolymarketPlugin(timeout_sec=15.0) if settings.polymarket_enabled else None
     runner = LiveCexOrchestrator(
         db=db,
         bus=bus,
         broker=broker,
         cex=cex_plugin,
+        polymarket=pm_plugin,
         llm=llm_client,
         notifier=notifier,
         symbols=symbols,
+        pm_top_limit=settings.polymarket_top_limit,
+        pm_min_liquidity_usd=settings.polymarket_min_liquidity,
         risk_config=risk_config,
     )
 
@@ -209,6 +217,7 @@ class ExecutionModeRequest(BaseModel):
 
 class TriggerRequest(BaseModel):
     symbol: str | None = None
+    market: MarketType = MarketType.CEX
 
 
 class DeleteHistoryRequest(BaseModel):
@@ -230,6 +239,8 @@ async def health() -> dict[str, object]:
         "mode": settings.trading_mode.value,
         "engine_mode": settings.engine_mode,
         "cex_exchange": settings.cex_exchange,
+        "polymarket_enabled": settings.polymarket_enabled,
+        "polymarket_markets": len(getattr(runner, "polymarket_quotes", {})),
         "llm_order": ["groq", "gemini"],
         "groq_ready": llm_client.groq_enabled,
         "groq_model": settings.groq_model,
@@ -258,6 +269,8 @@ async def get_snapshot() -> SnapshotResponse:
     equity = await broker.compute_equity()
     quotes_map = getattr(runner, "market_quotes", {})
     market_quotes = list(quotes_map.values())
+    pm_quotes_map = getattr(runner, "polymarket_quotes", {})
+    polymarket_quotes = list(pm_quotes_map.values())
     return SnapshotResponse(
         mode=settings.trading_mode,
         execution_mode=runner.execution_mode,
@@ -274,6 +287,7 @@ async def get_snapshot() -> SnapshotResponse:
         equity_curve=equity_curve,
         trade_history=trade_history,
         market_quotes=market_quotes,
+        polymarket_quotes=polymarket_quotes,
     )
 
 
@@ -285,8 +299,14 @@ async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
     if not isinstance(runner, LiveCexOrchestrator):
         return {"status": "mock_mode_active"}
     target = body.symbol if body is not None else None
-    asyncio.create_task(runner.trigger_now(target))
-    return {"status": "triggered", "exchange": settings.cex_exchange, "symbol": target or "next"}
+    market = body.market if body is not None else MarketType.CEX
+    asyncio.create_task(runner.trigger_now(target, market))
+    return {
+        "status": "triggered",
+        "market": market.value,
+        "exchange": "polymarket" if market == MarketType.POLYMARKET else settings.cex_exchange,
+        "symbol": target or "next",
+    }
 
 
 @app.post("/api/history/delete")

@@ -87,6 +87,7 @@ class OrderRequest(BaseModel):
     stop_loss: float
     take_profit: float
     reason: str
+    expires_at: str | None = None
 
 
 class Position(BaseModel):
@@ -108,6 +109,7 @@ class Position(BaseModel):
     status: PositionStatus
     opened_at: str
     closed_at: str | None
+    expires_at: str | None = None
 
 
 class ExecutionTicket(BaseModel):
@@ -129,6 +131,7 @@ class ExecutionTicket(BaseModel):
     chief_reason: str
     status: TicketStatus
     created_at: str
+    expires_at: str | None = None
 
 
 class PipelineNodeState(BaseModel):
@@ -158,6 +161,23 @@ class MarketQuote(BaseModel):
     change_24h_pct: float
     high_24h: float
     low_24h: float
+    updated_at: str
+
+
+class PolymarketQuote(BaseModel):
+    """Live Polymarket binary market quote streamed to the ticker bar."""
+
+    market_id: str
+    slug: str
+    question: str
+    yes_token_id: str
+    no_token_id: str
+    yes_price: float
+    no_price: float
+    spread: float
+    volume_24h: float
+    liquidity: float
+    end_date: str | None = None
     updated_at: str
 
 
@@ -223,3 +243,4 @@ class SnapshotResponse(BaseModel):
     equity_curve: list[EquityPoint]
     trade_history: list[TradeRecord]
     market_quotes: list[MarketQuote]
+    polymarket_quotes: list[PolymarketQuote] = Field(default_factory=list)

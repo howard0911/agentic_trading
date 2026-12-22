@@ -113,13 +113,13 @@ small_auto_trade/
 
 ---
 
-### Phase 3：外掛 Polymarket 預測市場（預估 4～5 天）
+### Phase 3：外掛 Polymarket 預測市場（預估 4～5 天）✅ 已完成
 **目標**：在不影響 CEX 穩定性的前提下，以獨立 Plugin 接入 Polymarket，達成雙市場同台監控與風控。
 - **任務清單**：
-  - [ ] 實作 `adapters/polymarket_plugin.py`（透過 Polymarket Gamma / CLOB API 唯讀抓取事件、YES/NO 盤口深度、買賣價差、到期時間與新聞資訊）。
-  - [ ] 實作 Polymarket 專屬情報分析 Agent（新聞整合 + Superforecasting 勝率估算，計算與盤口賠率的期望值差 Edge）。
-  - [ ] 擴充 `PositionCard.tsx` 顯示二元合約專屬資訊（`$0.01–$0.99` 區間、YES/NO 標籤、事件到期倒數）。
-  - [ ] 雙市場總曝險納入同一個 `RiskManager` 統一控管。
+  - [x] 實作 `adapters/polymarket_plugin.py`（透過 Polymarket Gamma / CLOB API 唯讀抓取事件、YES/NO 盤口深度、買賣價差、到期時間與新聞資訊）。
+  - [x] 實作 Polymarket 專屬情報分析 Agent（新聞整合 + Superforecasting 勝率估算，計算與盤口賠率的期望值差 Edge）。
+  - [x] 擴充 `PositionCard.tsx` 顯示二元合約專屬資訊（`$0.01–$0.99` 區間、YES/NO 標籤、事件到期倒數）。
+  - [x] 雙市場總曝險納入同一個 `RiskManager` 統一控管。
 - **驗收標準（DoD）**：
   - 儀表板可同時穩定運行 CEX 與 Polymarket 模擬盤，兩邊工具完全隔離無參數串擾，總資金與曝險計算正確。
 

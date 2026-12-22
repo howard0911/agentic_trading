@@ -2,9 +2,94 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Activity, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
+import { Activity, Clock, Globe, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
-import type { MarketQuote } from "@/types/bot";
+import type { MarketQuote, PolymarketQuote } from "@/types/bot";
+
+function formatExpiryShort(endDate: string | null): string {
+  if (!endDate) return "無到期日";
+  const ms = Date.parse(endDate) - Date.now();
+  if (Number.isNaN(ms)) return "未知";
+  if (ms <= 0) return "即將結算";
+  const hours = Math.floor(ms / 3_600_000);
+  if (hours >= 48) {
+    return `剩 ${Math.floor(hours / 24)} 天`;
+  }
+  return `剩 ${hours} 小時`;
+}
+
+function formatCompactUsd(val: number): string {
+  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(1)}M`;
+  if (val >= 1_000) return `$${(val / 1_000).toFixed(0)}k`;
+  return `$${val.toFixed(0)}`;
+}
+
+function PolymarketCard({
+  quote,
+  paused,
+  onAnalyze,
+}: {
+  quote: PolymarketQuote;
+  paused: boolean;
+  onAnalyze: (marketId: string) => void;
+}) {
+  const yesPct = Math.round(quote.yes_price * 100);
+  const noPct = Math.round(quote.no_price * 100);
+
+  return (
+    <div className="flex flex-col justify-between rounded-xl border border-purple-500/25 bg-slate-900/75 px-4 py-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="mb-1 flex items-center gap-1.5">
+            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+              POLYMARKET
+            </span>
+            <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+              <Clock className="h-3 w-3" />
+              {formatExpiryShort(quote.end_date)}
+            </span>
+          </div>
+          <h3 className="line-clamp-2 text-xs font-semibold leading-snug text-slate-100">
+            {quote.question}
+          </h3>
+        </div>
+
+        <button
+          type="button"
+          disabled={paused}
+          onClick={() => onAnalyze(quote.market_id)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-[11px] font-medium text-purple-200 transition hover:bg-purple-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Sparkles className="h-3 w-3" />
+          分析
+        </button>
+      </div>
+
+      <div className="mt-3">
+        <div className="mb-1 flex items-center justify-between text-xs font-bold tabular-nums">
+          <span className="text-emerald-300">
+            YES ${quote.yes_price.toFixed(2)} ({yesPct}%)
+          </span>
+          <span className="text-rose-300">
+            NO ${quote.no_price.toFixed(2)} ({noPct}%)
+          </span>
+        </div>
+        <div className="flex h-2 w-full overflow-hidden rounded-full bg-rose-500/35">
+          <div
+            className="h-full bg-emerald-400 transition-all duration-300"
+            style={{ width: `${yesPct}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+        <span>價差 ${quote.spread.toFixed(2)}</span>
+        <span>24h 量 {formatCompactUsd(quote.volume_24h)}</span>
+        <span>流動性 {formatCompactUsd(quote.liquidity)}</span>
+      </div>
+    </div>
+  );
+}
 
 function QuoteCard({
   quote,
@@ -106,38 +191,71 @@ function QuoteCard({
 }
 
 export function MarketTickerBar() {
-  const { marketQuotes, paused, triggerNow } = useBotStore();
+  const { marketQuotes, polymarketQuotes, paused, triggerNow } = useBotStore();
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-[#121826] p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-slate-100">
-            當下即時市場行情（每 3 秒自動更新）
-          </h2>
+    <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#121826] p-4">
+      <div>
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-sm font-semibold text-slate-100">
+              CEX 即時市場行情（每 3 秒自動更新）
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            點任一項目右側「分析」可立即喚醒多 Agent 辯論
+          </span>
         </div>
-        <span className="text-[11px] text-slate-400">
-          點任一幣種右側「分析」可立即喚醒多 Agent 辯論
-        </span>
+
+        {marketQuotes.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-800 py-5 text-center text-xs text-slate-500">
+            正在連線交易所抓取即時行情...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {marketQuotes.map((quote) => (
+              <QuoteCard
+                key={quote.symbol}
+                quote={quote}
+                paused={paused}
+                onAnalyze={(sym) => void triggerNow(sym, "cex")}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
-      {marketQuotes.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-800 py-5 text-center text-xs text-slate-500">
-          正在連線交易所抓取即時行情...
+      <div className="border-t border-slate-800/80 pt-3">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Globe className="h-4 w-4 text-purple-400" />
+            <h2 className="text-sm font-semibold text-slate-100">
+              Polymarket 熱門預測市場（即時 YES/NO 賠率 · 免費公開 API）
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            點「分析」將喚醒 Polymarket 情報員結合新聞估算真實勝率
+          </span>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {marketQuotes.map((quote) => (
-            <QuoteCard
-              key={quote.symbol}
-              quote={quote}
-              paused={paused}
-              onAnalyze={(sym) => void triggerNow(sym)}
-            />
-          ))}
-        </div>
-      )}
+
+        {polymarketQuotes.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-800 py-4 text-center text-xs text-slate-500">
+            正在載入 Polymarket 高流動性活躍事件...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {polymarketQuotes.map((quote) => (
+              <PolymarketCard
+                key={quote.market_id}
+                quote={quote}
+                paused={paused}
+                onAnalyze={(id) => void triggerNow(id, "polymarket")}
+              />
+            ))}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

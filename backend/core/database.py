@@ -60,7 +60,8 @@ class Database:
                 pnl_pct REAL NOT NULL,
                 status TEXT NOT NULL,
                 opened_at TEXT NOT NULL,
-                closed_at TEXT
+                closed_at TEXT,
+                expires_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS tickets (
@@ -79,7 +80,8 @@ class Database:
                 bear_summary TEXT NOT NULL,
                 chief_reason TEXT NOT NULL,
                 status TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                expires_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS events (
@@ -134,6 +136,9 @@ class Database:
             );
             """
         )
+        await self._ensure_column("positions", "expires_at", "TEXT")
+        await self._ensure_column("tickets", "expires_at", "TEXT")
+
         cursor = await self._conn.execute("SELECT id FROM account_state WHERE id = 1")
         row = await cursor.fetchone()
         if row is None:
@@ -157,6 +162,14 @@ class Database:
         if self._conn is None:
             raise RuntimeError("Database connection is not initialized. Call connect() first.")
         return self._conn
+
+    async def _ensure_column(self, table: str, column: str, col_type: str) -> None:
+        conn = self._require_conn()
+        cursor = await conn.execute(f"PRAGMA table_info({table})")
+        rows = await cursor.fetchall()
+        existing = {str(r["name"]) for r in rows}
+        if column not in existing:
+            await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
 
     async def get_account_state(self) -> tuple[float, float, float]:
         """Return (balance, initial_balance, daily_llm_cost)."""
@@ -211,8 +224,9 @@ class Database:
             """
             INSERT OR REPLACE INTO positions (
                 id, client_order_id, market, symbol, title, side, entry_price, current_price,
-                size_usd, stop_loss, take_profit, pnl_usd, pnl_pct, status, opened_at, closed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                size_usd, stop_loss, take_profit, pnl_usd, pnl_pct, status, opened_at, closed_at,
+                expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 pos.id,
@@ -231,6 +245,7 @@ class Database:
                 pos.status.value,
                 pos.opened_at,
                 pos.closed_at,
+                pos.expires_at,
             ),
         )
         await conn.commit()
@@ -266,8 +281,8 @@ class Database:
             INSERT OR REPLACE INTO tickets (
                 id, client_order_id, market, symbol, title, side, entry_price, size_usd,
                 stop_loss, take_profit, confidence, bull_summary, bear_summary,
-                chief_reason, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                chief_reason, status, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ticket.id,
@@ -286,6 +301,7 @@ class Database:
                 ticket.chief_reason,
                 ticket.status.value,
                 ticket.created_at,
+                ticket.expires_at,
             ),
         )
         await conn.commit()
@@ -511,6 +527,7 @@ class Database:
             status=PositionStatus(str(row["status"])),
             opened_at=str(row["opened_at"]),
             closed_at=str(row["closed_at"]) if row["closed_at"] is not None else None,
+            expires_at=str(row["expires_at"]) if row["expires_at"] is not None else None,
         )
 
     @staticmethod
@@ -532,6 +549,7 @@ class Database:
             chief_reason=str(row["chief_reason"]),
             status=TicketStatus(str(row["status"])),
             created_at=str(row["created_at"]),
+            expires_at=str(row["expires_at"]) if row["expires_at"] is not None else None,
         )
 
     @staticmethod

@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import { Clock } from "lucide-react";
 import type { Position } from "@/types/bot";
 
 function formatMarketPrice(pos: Position, price: number): string {
@@ -11,6 +12,19 @@ function formatMarketPrice(pos: Position, price: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+function formatExpiryCountdown(expiresAt?: string | null): string | null {
+  if (!expiresAt) return null;
+  const ms = Date.parse(expiresAt) - Date.now();
+  if (Number.isNaN(ms)) return null;
+  if (ms <= 0) return "已到期／結算中";
+  const totalMinutes = Math.floor(ms / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const mins = totalMinutes % 60;
+  if (days > 0) return `到期倒數 ${days} 天 ${hours} 小時`;
+  return `到期倒數 ${hours} 小時 ${mins} 分`;
 }
 
 export function PositionCardList({ positions }: { positions: Position[] }) {
@@ -73,9 +87,28 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                       <span className="text-sm font-semibold text-white">
                         {pos.symbol}
                       </span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                          pos.side === "YES"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : pos.side === "NO"
+                            ? "bg-rose-500/20 text-rose-300"
+                            : "bg-slate-800 text-slate-300"
+                        }`}
+                      >
                         {pos.side} · ${pos.size_usd.toFixed(0)}
                       </span>
+                      {pos.market === "polymarket" && (
+                        <span className="rounded border border-purple-500/30 bg-purple-950/40 px-1.5 py-0.5 text-[10px] text-purple-200">
+                          二元合約 $0.01–$0.99
+                        </span>
+                      )}
+                      {pos.market === "polymarket" && formatExpiryCountdown(pos.expires_at) && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
+                          <Clock className="h-3 w-3" />
+                          {formatExpiryCountdown(pos.expires_at)}
+                        </span>
+                      )}
                     </div>
 
                     <div

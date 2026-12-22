@@ -7,8 +7,10 @@ import type {
   ExecutionTicket,
   FeedEvent,
   MarketQuote,
+  MarketType,
   PipelineNodeId,
   PipelineNodeState,
+  PolymarketQuote,
   Position,
   SnapshotResponse,
   TradeRecord,
@@ -46,13 +48,14 @@ interface BotStore {
   equityCurve: EquityPoint[];
   tradeHistory: TradeRecord[];
   marketQuotes: MarketQuote[];
+  polymarketQuotes: PolymarketQuote[];
   setSelectedNode: (nodeId: PipelineNodeId | null) => void;
   fetchSnapshot: () => Promise<void>;
   applyEvent: (event: FeedEvent) => void;
   connectWs: () => () => void;
   toggleKillSwitch: () => Promise<void>;
   setExecutionMode: (mode: ExecutionMode) => Promise<void>;
-  triggerNow: (symbol?: string) => Promise<void>;
+  triggerNow: (symbol?: string, market?: MarketType) => Promise<void>;
   deleteHistory: (params: {
     startIso: string | null;
     endIso: string | null;
@@ -85,6 +88,7 @@ export const useBotStore = create<BotStore>((set, get) => ({
   equityCurve: [],
   tradeHistory: [],
   marketQuotes: [],
+  polymarketQuotes: [],
 
   setSelectedNode: (nodeId) => set({ selectedNodeId: nodeId }),
 
@@ -113,6 +117,7 @@ export const useBotStore = create<BotStore>((set, get) => ({
         equityCurve: data.equity_curve,
         tradeHistory: data.trade_history ?? [],
         marketQuotes: data.market_quotes ?? [],
+        polymarketQuotes: data.polymarket_quotes ?? [],
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "無法連線至後端伺服器";
@@ -133,8 +138,13 @@ export const useBotStore = create<BotStore>((set, get) => ({
         next.events = [event, ...deduped].slice(0, 60);
       }
 
-      if (event.type === "MARKET_TICK" && Array.isArray(event.data.quotes)) {
-        next.marketQuotes = event.data.quotes as MarketQuote[];
+      if (event.type === "MARKET_TICK") {
+        if (Array.isArray(event.data.quotes)) {
+          next.marketQuotes = event.data.quotes as MarketQuote[];
+        }
+        if (Array.isArray(event.data.polymarket_quotes)) {
+          next.polymarketQuotes = event.data.polymarket_quotes as PolymarketQuote[];
+        }
       }
 
       if (event.type === "PIPELINE_RESET" && event.data.pipeline) {
@@ -311,11 +321,14 @@ export const useBotStore = create<BotStore>((set, get) => ({
     }
   },
 
-  triggerNow: async (symbol) => {
+  triggerNow: async (symbol, market) => {
+    const payload: Record<string, string> = {};
+    if (symbol) payload.symbol = symbol;
+    if (market) payload.market = market;
     const res = await fetch(`${API_BASE}/api/trigger-now`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(symbol ? { symbol } : {}),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       const detail = await res.text();

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from adapters.models import Position
+from adapters.models import MarketType, Position
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,7 @@ class RiskDecision:
 
 
 def evaluate_trade_risk(
+    market: MarketType,
     symbol: str,
     size_usd: float,
     entry_price: float,
@@ -118,7 +119,23 @@ def evaluate_trade_risk(
             circuit_breaker_tripped=False,
         )
 
-    if stop_loss <= 0 or stop_loss >= entry_price or take_profit <= entry_price:
+    if market == MarketType.POLYMARKET:
+        if entry_price <= 0.01 or entry_price >= 0.99:
+            return RiskDecision(
+                approved=False,
+                reason=f"已攔截：Polymarket 進場賠率 ${entry_price:.2f} 超出二元合約合理區間 ($0.01–$0.99)。",
+                circuit_breaker_tripped=False,
+            )
+        if stop_loss < 0.01 or take_profit > 0.99 or stop_loss >= entry_price or take_profit <= entry_price:
+            return RiskDecision(
+                approved=False,
+                reason=(
+                    f"已攔截：Polymarket 停損 (${stop_loss:.2f}) 或停利 (${take_profit:.2f}) "
+                    f"超出二元合約區間 ($0.01–$0.99) 或與進場價 (${entry_price:.2f}) 衝突。"
+                ),
+                circuit_breaker_tripped=False,
+            )
+    elif stop_loss <= 0 or stop_loss >= entry_price or take_profit <= entry_price:
         return RiskDecision(
             approved=False,
             reason=(

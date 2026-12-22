@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from adapters.cex_plugin import CexMarketSnapshot
+from adapters.polymarket_plugin import PolymarketMarketSnapshot
 
 
 @dataclass(frozen=True)
@@ -48,5 +49,53 @@ def evaluate_cex_trigger(
         reason=(
             f"{snapshot.symbol} 行情平穩（15m {snapshot.change_15m_pct:+.2f}%，RSI {snapshot.rsi14}），"
             "免費濾網跳過本次呼叫以節省 API 費。"
+        ),
+    )
+
+
+def evaluate_polymarket_trigger(
+    snapshot: PolymarketMarketSnapshot,
+    min_liquidity_usd: float,
+    force: bool,
+) -> TriggerResult:
+    """Decide whether a Polymarket binary event warrants waking the PM Analyst Agent."""
+    if force:
+        return TriggerResult(
+            should_wake_llm=True,
+            reason=(
+                f"手動觸發 Polymarket 事件分析：{snapshot.question[:48]} "
+                f"（YES ${snapshot.yes_price:.2f} / NO ${snapshot.no_price:.2f}，流動性 ${snapshot.liquidity:,.0f}）。"
+            ),
+        )
+
+    if snapshot.liquidity < min_liquidity_usd:
+        return TriggerResult(
+            should_wake_llm=False,
+            reason=(
+                f"Polymarket 事件流動性不足（${snapshot.liquidity:,.0f} < ${min_liquidity_usd:,.0f}），"
+                "免費濾網略過。"
+            ),
+        )
+    if snapshot.spread > 0.08:
+        return TriggerResult(
+            should_wake_llm=False,
+            reason=f"Polymarket 買賣價差過大（${snapshot.spread:.2f} > $0.08），免費濾網略過。",
+        )
+    if snapshot.yes_price < 0.10 or snapshot.yes_price > 0.90:
+        return TriggerResult(
+            should_wake_llm=False,
+            reason=f"Polymarket 賠率過於極端（YES ${snapshot.yes_price:.2f}），免費濾網略過。",
+        )
+    if snapshot.hours_to_expiry is not None and snapshot.hours_to_expiry < 6.0:
+        return TriggerResult(
+            should_wake_llm=False,
+            reason=f"Polymarket 事件距到期僅剩 {snapshot.hours_to_expiry:.1f} 小時，免費濾網略過。",
+        )
+
+    return TriggerResult(
+        should_wake_llm=True,
+        reason=(
+            f"Polymarket 活躍事件通過濾網（YES ${snapshot.yes_price:.2f}、流動性 ${snapshot.liquidity:,.0f}、"
+            f"價差 ${snapshot.spread:.2f}），喚醒 Polymarket 情報員。"
         ),
     )

@@ -75,6 +75,7 @@ class PaperBroker(Broker):
             status=PositionStatus.OPEN,
             opened_at=utc_now_iso(),
             closed_at=None,
+            expires_at=order.expires_at,
         )
         await self._db.save_position(position)
 
@@ -248,6 +249,7 @@ class PaperBroker(Broker):
             stop_loss=ticket.stop_loss,
             take_profit=ticket.take_profit,
             reason=ticket.chief_reason,
+            expires_at=ticket.expires_at,
         )
         return await self.place_order(order)
 
