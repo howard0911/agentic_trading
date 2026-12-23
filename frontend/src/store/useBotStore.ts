@@ -363,52 +363,66 @@ export const useBotStore = create<BotStore>((set, get) => ({
   },
 
   toggleKillSwitch: async () => {
-    const nextPaused = !get().paused;
-    const res = await fetch(`${API_BASE}/api/kill-switch`, {
-      method: "POST",
-      headers: buildAuthHeaders(get().authToken, true),
-      body: JSON.stringify({ paused: nextPaused }),
-    });
-    if (res.status === 401) {
-      set({ authRequired: true, authToken: null });
-      return;
-    }
-    if (res.ok) {
-      set({ paused: nextPaused });
+    try {
+      const nextPaused = !get().paused;
+      const res = await fetch(`${API_BASE}/api/kill-switch`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken, true),
+        body: JSON.stringify({ paused: nextPaused }),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+        return;
+      }
+      if (res.ok) {
+        set({ paused: nextPaused, error: null });
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "無法連線後端" });
     }
   },
 
   setExecutionMode: async (executionMode) => {
-    const res = await fetch(`${API_BASE}/api/execution-mode`, {
-      method: "POST",
-      headers: buildAuthHeaders(get().authToken, true),
-      body: JSON.stringify({ execution_mode: executionMode }),
-    });
-    if (res.status === 401) {
-      set({ authRequired: true, authToken: null });
-      return;
-    }
-    if (res.ok) {
-      set({ executionMode });
+    try {
+      const res = await fetch(`${API_BASE}/api/execution-mode`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken, true),
+        body: JSON.stringify({ execution_mode: executionMode }),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+        return;
+      }
+      if (res.ok) {
+        set({ executionMode, error: null });
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "無法連線後端" });
     }
   },
 
   triggerNow: async (symbol, market) => {
-    const payload: Record<string, string> = {};
-    if (symbol) payload.symbol = symbol;
-    if (market) payload.market = market;
-    const res = await fetch(`${API_BASE}/api/trigger-now`, {
-      method: "POST",
-      headers: buildAuthHeaders(get().authToken, true),
-      body: JSON.stringify(payload),
-    });
-    if (res.status === 401) {
-      set({ authRequired: true, authToken: null });
-      return;
-    }
-    if (!res.ok) {
-      const detail = await res.text();
-      set({ error: `觸發失敗：${detail}` });
+    try {
+      const payload: Record<string, string> = {};
+      if (symbol) payload.symbol = symbol;
+      if (market) payload.market = market;
+      const res = await fetch(`${API_BASE}/api/trigger-now`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken, true),
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+        return;
+      }
+      if (!res.ok) {
+        const detail = await res.text();
+        set({ error: `觸發失敗：${detail}` });
+      } else {
+        set({ error: null });
+      }
+    } catch (err) {
+      set({ error: `觸發失敗：${err instanceof Error ? err.message : "無法連線後端"}` });
     }
   },
 
@@ -439,27 +453,44 @@ export const useBotStore = create<BotStore>((set, get) => ({
   },
 
   approveTicket: async (ticketId) => {
-    const res = await fetch(`${API_BASE}/api/tickets/${ticketId}/approve`, {
-      method: "POST",
-      headers: buildAuthHeaders(get().authToken),
-    });
-    if (res.status === 401) {
-      set({ authRequired: true, authToken: null });
-      return;
-    }
-    if (!res.ok) {
-      const detail = await res.text();
-      set({ error: `核准失敗：${detail}` });
+    try {
+      const res = await fetch(`${API_BASE}/api/tickets/${ticketId}/approve`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+        return;
+      }
+      if (!res.ok) {
+        const detail = await res.text();
+        set({ error: `核准失敗：${detail}` });
+        if (detail.includes("already approved") || detail.includes("already rejected")) {
+          await get().fetchSnapshot();
+        }
+      } else {
+        set({ error: null });
+      }
+    } catch (err) {
+      set({
+        error: `核准失敗：${err instanceof Error ? err.message : "無法連線至後端伺服器"}`,
+      });
     }
   },
 
   rejectTicket: async (ticketId) => {
-    const res = await fetch(`${API_BASE}/api/tickets/${ticketId}/reject`, {
-      method: "POST",
-      headers: buildAuthHeaders(get().authToken),
-    });
-    if (res.status === 401) {
-      set({ authRequired: true, authToken: null });
+    try {
+      const res = await fetch(`${API_BASE}/api/tickets/${ticketId}/reject`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+      }
+    } catch (err) {
+      set({
+        error: `拒絕工單失敗：${err instanceof Error ? err.message : "無法連線至後端伺服器"}`,
+      });
     }
   },
 }));

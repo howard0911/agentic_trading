@@ -496,8 +496,10 @@ async def approve_ticket(ticket_id: str) -> dict[str, object]:
         position = await broker.approve_ticket(ticket_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"交易所下單異常：{exc}") from exc
     await notifier.send(
         f"[人工核准成交] {position.symbol} ${position.size_usd:.0f} @ ${position.entry_price:,.2f}"
     )

@@ -674,17 +674,24 @@ class LiveCexOrchestrator:
             lessons_text = "\n".join(f"- {item}" for item in lessons) if lessons else "尚無歷史平倉教訓。"
             balance, initial_balance, daily_cost = await self._db.get_account_state()
             equity = await self._broker.compute_equity()
+            pm_available_cash = balance
+            if is_kalshi and getattr(self._polymarket, "can_trade", False):
+                try:
+                    pm_available_cash = await self._polymarket.fetch_balance_usd()  # type: ignore[attr-defined]
+                except Exception:
+                    pm_available_cash = min(balance, 100.0)
+            pm_max_size = round(max(5.0, min(equity * 0.06, pm_available_cash * 0.25)), 2)
 
             try:
                 chief_res = await self._llm.generate_structured(
                     system_instruction=(
-                        "You are the Chief Portfolio Manager for a cautious small-account Polymarket desk. "
+                        "You are the Chief Portfolio Manager for a cautious small-account prediction market desk. "
                         "Decide YES, NO, or HOLD. If buying YES, entry is yes_price; if buying NO, entry is no_price. "
                         "Set stop_loss_price strictly below entry (>=0.01) and take_profit_price strictly above entry (<=0.99). "
-                        "Keep size_usd <= 6% of equity and >= $5 when trading. Explain clearly in Traditional Chinese."
+                        f"Keep size_usd strictly <= ${pm_max_size:.2f} and >= $5 when trading. Explain clearly in Traditional Chinese."
                     ),
                     user_prompt=(
-                        f"Account equity: ${equity:.2f}, cash: ${balance:.2f}, min_notional: $5.00\n"
+                        f"Prediction market cash: ${pm_available_cash:.2f} (max single order: ${pm_max_size:.2f}), min_notional: $5.00\n"
                         f"Event:\n{pm_context}\n"
                         f"Superforecaster: {pm_res.parsed.summary_zh} (est YES={pm_res.parsed.estimated_yes_prob:.2f}, edge={pm_res.parsed.edge_pct:+.1f}%)\n"
                         f"YES case: {bull_res.parsed.argument_zh}\n"

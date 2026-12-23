@@ -285,9 +285,6 @@ class PaperBroker(Broker):
         if ticket.status != TicketStatus.PENDING:
             raise ValueError(f"Ticket {ticket_id} is already {ticket.status.value}")
 
-        updated = ticket.model_copy(update={"status": TicketStatus.APPROVED})
-        await self._db.save_ticket(updated)
-
         order = OrderRequest(
             client_order_id=ticket.client_order_id,
             market=ticket.market,
@@ -301,7 +298,10 @@ class PaperBroker(Broker):
             reason=ticket.chief_reason,
             expires_at=ticket.expires_at,
         )
-        return await self.place_order(order)
+        position = await self.place_order(order)
+        updated = ticket.model_copy(update={"status": TicketStatus.APPROVED})
+        await self._db.save_ticket(updated)
+        return position
 
     async def reject_ticket(self, ticket_id: str) -> ExecutionTicket:
         """Reject a pending ticket and emit an audit event."""
