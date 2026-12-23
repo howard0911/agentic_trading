@@ -136,6 +136,18 @@ class Database:
                 cost_usd REAL NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS trade_lessons (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT UNIQUE NOT NULL,
+                position_id TEXT NOT NULL,
+                market TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                pnl_usd REAL NOT NULL,
+                pnl_pct REAL NOT NULL,
+                lesson_zh TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
         await self._ensure_column("account_state", "daily_llm_date", "TEXT")
@@ -447,22 +459,83 @@ class Database:
         )
         await conn.commit()
 
-    async def list_recent_closed_lessons(self, limit: int) -> list[str]:
-        """Return short lessons from recent closed trades for Chief Agent reflective memory."""
+    async def save_trade_lesson(
+        self,
+        lesson_id: str,
+        position_id: str,
+        market: str,
+        symbol: str,
+        pnl_usd: float,
+        pnl_pct: float,
+        lesson_zh: str,
+    ) -> None:
+        """Persist a post-trade Reflector lesson for Chief Agent reflective memory."""
         conn = self._require_conn()
-        cursor = await conn.execute(
-            "SELECT symbol, pnl_usd, pnl_pct, reason FROM trades WHERE action = 'CLOSE' ORDER BY seq DESC LIMIT ?",
-            (limit,),
+        await conn.execute(
+            """
+            INSERT OR IGNORE INTO trade_lessons (
+                id, position_id, market, symbol, pnl_usd, pnl_pct, lesson_zh, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                lesson_id,
+                position_id,
+                market,
+                symbol,
+                pnl_usd,
+                pnl_pct,
+                lesson_zh,
+                utc_now_iso(),
+            ),
         )
-        rows = await cursor.fetchall()
+        await conn.commit()
+
+    async def list_recent_closed_lessons(
+        self,
+        limit: int,
+        market: str | None = None,
+    ) -> list[str]:
+        """Return Reflector lessons (preferred) plus recent closed trade summaries."""
+        conn = self._require_conn()
         lessons: list[str] = []
-        for row in rows:
+
+        if market is not None:
+            cur = await conn.execute(
+                "SELECT symbol, pnl_usd, pnl_pct, lesson_zh FROM trade_lessons WHERE market = ? ORDER BY seq DESC LIMIT ?",
+                (market, limit),
+            )
+        else:
+            cur = await conn.execute(
+                "SELECT symbol, pnl_usd, pnl_pct, lesson_zh FROM trade_lessons ORDER BY seq DESC LIMIT ?",
+                (limit,),
+            )
+        for row in await cur.fetchall():
             pnl = float(row["pnl_usd"] or 0.0)
             pct = float(row["pnl_pct"] or 0.0)
             outcome = "獲利" if pnl >= 0 else "虧損"
             lessons.append(
-                f"{row['symbol']} {outcome} ${pnl:+.2f} ({pct:+.1f}%) — {row['reason']}"
+                f"[覆盤] {row['symbol']} {outcome} ${pnl:+.2f} ({pct:+.1f}%)：{row['lesson_zh']}"
             )
+
+        remaining = limit - len(lessons)
+        if remaining > 0:
+            if market is not None:
+                cursor = await conn.execute(
+                    "SELECT symbol, pnl_usd, pnl_pct, reason FROM trades WHERE action = 'CLOSE' AND market = ? ORDER BY seq DESC LIMIT ?",
+                    (market, remaining),
+                )
+            else:
+                cursor = await conn.execute(
+                    "SELECT symbol, pnl_usd, pnl_pct, reason FROM trades WHERE action = 'CLOSE' ORDER BY seq DESC LIMIT ?",
+                    (remaining,),
+                )
+            for row in await cursor.fetchall():
+                pnl = float(row["pnl_usd"] or 0.0)
+                pct = float(row["pnl_pct"] or 0.0)
+                outcome = "獲利" if pnl >= 0 else "虧損"
+                lessons.append(
+                    f"{row['symbol']} {outcome} ${pnl:+.2f} ({pct:+.1f}%) — {row['reason']}"
+                )
         return lessons
 
     async def delete_history_range(

@@ -3,23 +3,17 @@
 import { AnimatePresence, motion } from "framer-motion";
 import type { FeedEvent } from "@/types/bot";
 
-function badgeClass(event: FeedEvent): string {
+function tagColorClass(event: FeedEvent): string {
   if (event.type === "STEP_BLOCKED" || event.status === "blocked") {
-    return "bg-rose-500/20 text-rose-300 border-rose-500/30";
+    return "text-rose-400";
   }
   if (event.type === "ORDER_FILLED" || event.type === "POSITION_CLOSED") {
-    return "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
+    return "text-emerald-400";
   }
   if (event.type === "TICKET_PENDING") {
-    return "bg-indigo-500/20 text-indigo-300 border-indigo-500/30";
+    return "text-amber-400";
   }
-  if (event.market === "polymarket") {
-    return "bg-purple-500/20 text-purple-300 border-purple-500/30";
-  }
-  if (event.market === "cex") {
-    return "bg-sky-500/20 text-sky-300 border-sky-500/30";
-  }
-  return "bg-slate-700/60 text-slate-300 border-slate-600";
+  return "text-zinc-400";
 }
 
 function formatTime(iso: string): string {
@@ -37,43 +31,34 @@ function formatTime(iso: string): string {
 
 export function LiveFeed({ events }: { events: FeedEvent[] }) {
   return (
-    <section className="flex h-full flex-col rounded-xl border border-slate-800 bg-[#121826] p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-100">
-            白話即時日誌流（Activity Feed）
-          </h2>
-          <p className="text-xs text-slate-400">
-            每一步 Agent 判斷、辯論與風控攔截皆即時紀錄
-          </p>
-        </div>
-        <span className="text-xs tabular-nums text-slate-400">{events.length} 則</span>
+    <section className="flex h-full flex-col rounded-md border border-[#222226] bg-[#111113]">
+      <div className="flex items-center justify-between border-b border-[#222226] px-4 py-2.5">
+        <h2 className="text-xs font-semibold text-zinc-100">即時日誌流</h2>
+        <span className="font-mono text-xs tabular-nums text-zinc-500">
+          {events.length} 則
+        </span>
       </div>
 
-      <div className="max-h-[460px] flex-1 space-y-2 overflow-y-auto pr-1">
+      <div className="max-h-[420px] flex-1 divide-y divide-[#1d1d21] overflow-y-auto font-mono text-xs">
         <AnimatePresence initial={false}>
           {events.map((evt) => (
             <motion.div
               key={evt.id}
-              initial={{ opacity: 0, x: 12 }}
-              animate={{ opacity: 1, x: 0 }}
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="rounded-lg border border-slate-800/80 bg-slate-900/70 px-3 py-2.5"
+              transition={{ duration: 0.18 }}
+              className="flex items-start gap-2.5 px-3.5 py-2"
             >
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span
-                  className={`rounded border px-2 py-0.5 font-medium ${badgeClass(evt)}`}
-                >
-                  [{evt.tag}]
-                </span>
-                <span className="font-mono tabular-nums text-slate-400">
-                  {formatTime(evt.timestamp)}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+              <span className="shrink-0 tabular-nums text-zinc-600">
+                {formatTime(evt.timestamp)}
+              </span>
+              <span className={`shrink-0 font-semibold ${tagColorClass(evt)}`}>
+                [{evt.tag}]
+              </span>
+              <span className="min-w-0 flex-1 break-words font-sans leading-relaxed text-zinc-300">
                 {evt.message}
-              </p>
+              </span>
             </motion.div>
           ))}
         </AnimatePresence>

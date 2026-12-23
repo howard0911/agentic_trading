@@ -29,26 +29,26 @@ export default function DashboardPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen pb-12">
+      <div className="min-h-screen bg-[#09090b] pb-12">
         <ModeBanner />
 
-        <main className="mx-auto max-w-7xl space-y-5 px-4 pt-5">
+        <main className="mx-auto max-w-[1360px] space-y-4 px-4 pt-4">
           {error && (
             <div
               role="alert"
-              className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-xs text-rose-200"
+              className="rounded-md border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200"
             >
               後端連線提示：{error}（請確認 FastAPI 後端已啟動於{" "}
-              <code className="rounded bg-rose-900/60 px-1">127.0.0.1:8000</code>）
+              <code className="rounded bg-rose-900/50 px-1 font-mono">127.0.0.1:8000</code>）
             </div>
           )}
 
           <EquityHeader />
-          <MarketTickerBar />
-          <TicketModal />
           <PipelineFlow />
+          <TicketModal />
+          <MarketTickerBar />
 
-          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <PositionCardList positions={positions} />
             </div>

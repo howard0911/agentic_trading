@@ -21,6 +21,7 @@ from adapters.models import (
     PipelineNodeId,
     PipelineNodeState,
     PolymarketQuote,
+    Position,
     TicketStatus,
     TradeSide,
     new_id,
@@ -73,6 +74,12 @@ class PmChiefDecision(BaseModel):
     reason_zh: str = Field(description="Plain Traditional Chinese explanation in 1-2 sentences.")
 
 
+class TradeReflection(BaseModel):
+    lesson_zh: str = Field(
+        description="One concise, actionable Traditional Chinese trading lesson (<= 40 words) for future trades."
+    )
+
+
 class LiveCexOrchestrator:
     """Runs real Binance.US + Polymarket feeds, 3-Agent LLM pipeline, and pure-Python RiskManager."""
 
@@ -89,6 +96,8 @@ class LiveCexOrchestrator:
         pm_top_limit: int,
         pm_min_liquidity_usd: float,
         risk_config: RiskConfig,
+        scan_interval_sec: float = 30.0,
+        cex_trigger_change_pct: float = 0.25,
     ) -> None:
         self._db = db
         self._bus = bus
@@ -101,6 +110,8 @@ class LiveCexOrchestrator:
         self._pm_top_limit = pm_top_limit
         self._pm_min_liquidity_usd = pm_min_liquidity_usd
         self._risk_config = risk_config
+        self._scan_interval_sec = max(10.0, scan_interval_sec)
+        self._cex_trigger_change_pct = max(0.05, cex_trigger_change_pct)
         self.paused = False
         self.execution_mode = ExecutionMode.TICKET
         self.pipeline: dict[PipelineNodeId, PipelineNodeState] = make_idle_pipeline()
@@ -258,7 +269,11 @@ class LiveCexOrchestrator:
                 )
                 return
 
-            trigger = evaluate_cex_trigger(snapshot, force=force)
+            trigger = evaluate_cex_trigger(
+                snapshot,
+                force=force,
+                min_change_15m_pct=self._cex_trigger_change_pct,
+            )
             if not trigger.should_wake_llm:
                 await self._set_node("trigger", NodeStatus.IDLE, trigger.reason, "免費濾網", None, 0.0)
                 return
@@ -354,7 +369,7 @@ class LiveCexOrchestrator:
 
             # 3. Chief Agent with SQLite reflective memory
             await self._set_node("chief", NodeStatus.RUNNING, "決策主腦正在綜合辯論與過去復盤紀錄...", "決策主腦", None, 0.0)
-            lessons = await self._db.list_recent_closed_lessons(5)
+            lessons = await self._db.list_recent_closed_lessons(5, market=MarketType.CEX.value)
             lessons_text = "\n".join(f"- {item}" for item in lessons) if lessons else "尚無歷史平倉教訓。"
             balance, initial_balance, daily_cost = await self._db.get_account_state()
             equity = await self._broker.compute_equity()
@@ -670,7 +685,7 @@ class LiveCexOrchestrator:
             await self._set_node(
                 "chief", NodeStatus.RUNNING, "決策主腦正在評估期望值差與倉位風險...", "決策主腦", None, 0.0, market=MarketType.POLYMARKET
             )
-            lessons = await self._db.list_recent_closed_lessons(5)
+            lessons = await self._db.list_recent_closed_lessons(5, market=MarketType.POLYMARKET.value)
             lessons_text = "\n".join(f"- {item}" for item in lessons) if lessons else "尚無歷史平倉教訓。"
             balance, initial_balance, daily_cost = await self._db.get_account_state()
             equity = await self._broker.compute_equity()
@@ -848,6 +863,74 @@ class LiveCexOrchestrator:
                     f"[自動模擬成交] {title} ${size_usd:.0f} @ ${entry_price:.2f}"
                 )
 
+    async def reflect_on_closed_position(self, pos: Position, exit_reason: str) -> str | None:
+        """Low-frequency post-trade Reflector Agent that distills one reusable lesson into SQLite."""
+        if not self._llm.enabled:
+            return None
+        _, _, daily_cost = await self._db.get_account_state()
+        if daily_cost >= self._risk_config.daily_llm_budget_usd:
+            return None
+        try:
+            outcome = "PROFIT" if pos.pnl_usd >= 0 else "LOSS"
+            res = await self._llm.generate_structured(
+                system_instruction=(
+                    "You are a concise post-trade Reflector for a cautious small-account trading desk. "
+                    "Distill ONE concrete, reusable trading rule in Traditional Chinese (<= 40 words) "
+                    "to improve future entry, sizing, or stop-loss decisions."
+                ),
+                user_prompt=(
+                    f"Market: {pos.market.value}\n"
+                    f"Symbol: {pos.symbol} ({pos.side.value})\n"
+                    f"Title: {pos.title}\n"
+                    f"Entry: {pos.entry_price} -> Exit: {pos.current_price}\n"
+                    f"SL: {pos.stop_loss} | TP: {pos.take_profit}\n"
+                    f"Result: {outcome} ${pos.pnl_usd:+.2f} ({pos.pnl_pct:+.2f}%)\n"
+                    f"Exit Reason: {exit_reason}"
+                ),
+                response_model=TradeReflection,
+            )
+            lesson = res.parsed.lesson_zh.strip()
+            if res.cost_usd > 0:
+                await self._db.add_llm_cost(res.cost_usd)
+            await self._db.save_agent_run(
+                new_id("run"),
+                pos.symbol,
+                "reflector",
+                res.model_used,
+                lesson,
+                res.input_tokens,
+                res.output_tokens,
+                res.cost_usd,
+            )
+            await self._db.save_trade_lesson(
+                lesson_id=new_id("lsn"),
+                position_id=pos.id,
+                market=pos.market.value,
+                symbol=pos.symbol,
+                pnl_usd=pos.pnl_usd,
+                pnl_pct=pos.pnl_pct,
+                lesson_zh=lesson,
+            )
+            await self._bus.emit(
+                FeedEvent(
+                    id=new_id("evt"),
+                    timestamp=utc_now_iso(),
+                    type="AGENT_STEP",
+                    market=pos.market,
+                    tag="盤後覆盤",
+                    message=f"{pos.symbol} 覆盤教訓：{lesson}",
+                    node_id=None,
+                    status=NodeStatus.PASSED,
+                    token_cost=res.cost_usd,
+                    data={"position_id": pos.id, "lesson": lesson},
+                ),
+                persist=True,
+            )
+            return lesson
+        except Exception as exc:
+            logger.warning("Post-trade reflection failed", extra={"symbol": pos.symbol, "error": str(exc)})
+            return None
+
     async def _scan_loop(self) -> None:
         await asyncio.sleep(3.0)
         while True:
@@ -856,7 +939,7 @@ class LiveCexOrchestrator:
                 if (
                     self._polymarket is not None
                     and self.polymarket_quotes
-                    and self._scan_count % 3 == 0
+                    and self._scan_count % 2 == 0
                 ):
                     pm_ids = list(self.polymarket_quotes.keys())
                     target_id = pm_ids[self._pm_cursor % len(pm_ids)]
@@ -866,7 +949,7 @@ class LiveCexOrchestrator:
                     symbol = self._symbols[self._symbol_cursor % len(self._symbols)]
                     self._symbol_cursor += 1
                     await self._run_symbol_cycle(symbol, force=False)
-            await asyncio.sleep(60.0)
+            await asyncio.sleep(self._scan_interval_sec)
 
     async def _price_tick_loop(self) -> None:
         tick_count = 0
@@ -931,6 +1014,11 @@ class LiveCexOrchestrator:
                                     await self._notifier.send(
                                         f"[自動平倉] {updated.symbol} @ ${updated.current_price:,.2f} PnL ${updated.pnl_usd:+.2f}"
                                     )
+                                    exit_reason = "觸及停利目標" if updated.pnl_usd >= 0 else "觸及硬停損"
+                                    asyncio.create_task(
+                                        self.reflect_on_closed_position(updated, exit_reason),
+                                        name=f"reflect-{updated.id}",
+                                    )
                             except Exception as exc:
                                 logger.warning("Live price tick failed", extra={"symbol": pos.symbol, "error": str(exc)})
                         elif pos.market == MarketType.POLYMARKET and self._polymarket is not None:
@@ -950,6 +1038,11 @@ class LiveCexOrchestrator:
                                 if updated.status.value == "closed":
                                     await self._notifier.send(
                                         f"[自動平倉] {updated.symbol} ({updated.side.value}) @ ${updated.current_price:.2f} PnL ${updated.pnl_usd:+.2f}"
+                                    )
+                                    exit_reason = "觸及停利目標" if updated.pnl_usd >= 0 else "觸及硬停損"
+                                    asyncio.create_task(
+                                        self.reflect_on_closed_position(updated, exit_reason),
+                                        name=f"reflect-{updated.id}",
                                     )
                             except Exception as exc:
                                 logger.warning("Polymarket price tick failed", extra={"symbol": pos.symbol, "error": str(exc)})
@@ -985,17 +1078,28 @@ class LiveCexOrchestrator:
 
     @staticmethod
     def _format_snapshot_prompt(s: CexMarketSnapshot) -> str:
-        return (
-            f"Exchange: {s.exchange}\n"
-            f"Symbol: {s.symbol}\n"
-            f"Last Price: ${s.price:,.4f}\n"
-            f"15m Change: {s.change_15m_pct:+.3f}%\n"
-            f"24h Change: {s.change_24h_pct:+.2f}%\n"
-            f"EMA20: {s.ema20:,.4f} | EMA50: {s.ema50:,.4f}\n"
-            f"RSI(14): {s.rsi14}\n"
-            f"Volume Ratio (vs 20-bar avg): {s.volume_ratio}x\n"
-            f"Min Notional: ${s.min_notional_usd:.2f}"
-        )
+        lines = [
+            f"Exchange: {s.exchange}",
+            f"Symbol: {s.symbol}",
+            f"Last Price: ${s.price:,.4f}",
+            f"Multi-Timeframe Change: 15m {s.change_15m_pct:+.3f}% | 1h {s.change_1h_pct:+.2f}% | 4h {s.change_4h_pct:+.2f}% | 24h {s.change_24h_pct:+.2f}%",
+            f"4h Trend: {s.trend_4h} | 4h Support: ${s.support_4h:,.4f} | 4h Resistance: ${s.resistance_4h:,.4f}",
+            f"15m EMA20: {s.ema20:,.4f} | EMA50: {s.ema50:,.4f} | RSI(14): {s.rsi14} | ATR(14): {s.atr_14_pct:.2f}%",
+            f"Volume Ratio (vs 20-bar avg): {s.volume_ratio}x",
+        ]
+        if s.spread_pct is not None and s.orderbook_bid_ratio is not None:
+            lines.append(
+                f"Orderbook (Top-10): Spread {s.spread_pct:.4f}% | Bid/Total Volume Imbalance {s.orderbook_bid_ratio * 100:.1f}% bids"
+            )
+        if s.btc_change_1h_pct is not None and s.btc_trend_4h is not None:
+            lines.append(f"BTC Macro Regime: 1h {s.btc_change_1h_pct:+.2f}% | 4h {s.btc_trend_4h}")
+        if s.fear_greed_value is not None and s.fear_greed_label is not None:
+            lines.append(f"Crypto Fear & Greed Index: {s.fear_greed_value}/100 ({s.fear_greed_label})")
+        if s.news_headlines:
+            headlines = "\n".join(f"  - {h}" for h in s.news_headlines)
+            lines.append(f"Recent Coin News:\n{headlines}")
+        lines.append(f"Min Notional: ${s.min_notional_usd:.2f}")
+        return "\n".join(lines)
 
     @staticmethod
     def _format_polymarket_prompt(s: PolymarketMarketSnapshot) -> str:

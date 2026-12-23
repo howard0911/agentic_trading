@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ShieldAlert, Play, Pause, Radio, ShieldCheck, Bot, Sparkles, Trash2 } from "lucide-react";
+import { Pause, Play, ShieldAlert, Trash2 } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
 import { ClearHistoryModal } from "@/components/ClearHistoryModal";
 
@@ -20,84 +20,85 @@ export function ModeBanner() {
 
   const modeBadge = loading
     ? {
-        label: "載入模式中...",
-        cls: "bg-slate-800 text-slate-300 border-slate-700",
+        label: "載入中",
+        cls: "border-zinc-700 bg-zinc-900 text-zinc-400",
       }
     : mode === "live"
       ? {
-          label: "LIVE MONEY (實盤)",
-          cls: "bg-red-500/20 text-red-300 border-red-500/50",
+          label: "LIVE 實盤",
+          cls: "border-rose-500/45 bg-rose-500/10 text-rose-400",
         }
       : mode === "testnet"
-      ? {
-          label: "TESTNET (測試網)",
-          cls: "bg-sky-500/20 text-sky-300 border-sky-500/50",
-        }
-      : {
-          label: "PAPER MODE (模擬盤)",
-          cls: "bg-amber-500/15 text-amber-300 border-amber-500/40",
-        };
+        ? {
+            label: "TESTNET 測試網",
+            cls: "border-amber-500/35 bg-amber-500/10 text-amber-400",
+          }
+        : {
+            label: "PAPER 模擬盤",
+            cls: "border-zinc-700 bg-zinc-900 text-zinc-300",
+          };
 
   return (
-    <header className="z-30 border-b border-slate-800/80 bg-[#0b0f17]/95 backdrop-blur-md md:sticky md:top-0">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+    <header className="z-30 border-b border-[#222226] bg-[#09090b]/95 backdrop-blur-sm md:sticky md:top-0">
+      <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
-            <Bot className="h-5 w-5" />
+          <div className="flex h-7 w-7 items-center justify-center rounded border border-zinc-700 bg-zinc-900">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="4.5" height="4.5" fill="#f4f4f5" />
+              <rect x="8" y="1.5" width="4.5" height="4.5" stroke="#71717a" strokeWidth="1.2" />
+              <rect x="1.5" y="8" width="4.5" height="4.5" stroke="#71717a" strokeWidth="1.2" />
+              <rect x="8" y="8" width="4.5" height="4.5" fill="#10b981" />
+            </svg>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-semibold tracking-tight text-slate-100">
-                Agentic Trading Desk
-              </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-sm font-semibold tracking-tight text-zinc-100">
+              Agentic Trading Desk
+            </h1>
+            <span
+              className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium ${modeBadge.cls}`}
+            >
+              {modeBadge.label}
+            </span>
+            <span className="hidden h-3.5 w-px bg-zinc-800 sm:inline-block" />
+            <div className="flex items-center gap-1.5 font-mono text-xs text-zinc-400">
               <span
-                className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${modeBadge.cls}`}
-              >
-                {modeBadge.label}
+                className={`h-1.5 w-1.5 rounded-full ${
+                  paused
+                    ? "bg-rose-500"
+                    : connected
+                      ? "animate-pulse motion-reduce:animate-none bg-emerald-500"
+                      : "bg-amber-400"
+                }`}
+              />
+              <span className={connected && !paused ? "text-zinc-300" : "text-zinc-400"}>
+                {paused ? "已暫停" : connected ? "WS 即時連線" : "重新連線中..."}
               </span>
             </div>
-            <p className="text-xs text-slate-400">
-              雙市場多 Agent 決策儀表板（實盤切換鎖定於後端 .env）
-            </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs">
-            <Radio
-              className={`h-3.5 w-3.5 ${
-                connected
-                  ? "animate-pulse motion-reduce:animate-none text-emerald-400"
-                  : "text-rose-400"
-              }`}
-            />
-            <span className={connected ? "text-emerald-300" : "text-rose-300"}>
-              {connected ? "WS 即時連線" : "重新連線中..."}
-            </span>
-          </div>
-
-          <div className="flex rounded-lg border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
+          <div className="flex rounded border border-[#222226] bg-[#111113] p-0.5 text-xs">
             <button
               type="button"
               aria-pressed={executionMode === "ticket"}
               onClick={() => void setExecutionMode("ticket")}
-              className={`flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 font-medium transition ${
+              className={`min-h-8 rounded-sm px-2.5 py-1 font-medium transition ${
                 executionMode === "ticket"
-                  ? "bg-sky-500/25 text-sky-200 ring-1 ring-sky-500/40"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
               工單審核
             </button>
             <button
               type="button"
               aria-pressed={executionMode === "auto"}
               onClick={() => void setExecutionMode("auto")}
-              className={`min-h-8 rounded-md px-2.5 py-1.5 font-medium transition ${
+              className={`min-h-8 rounded-sm px-2.5 py-1 font-medium transition ${
                 executionMode === "auto"
-                  ? "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-500/40"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
               自動模式
@@ -107,9 +108,9 @@ export function ModeBanner() {
           <button
             type="button"
             onClick={() => setClearOpen(true)}
-            className="flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
+            className="flex min-h-9 items-center gap-1.5 rounded border border-[#222226] bg-[#111113] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-zinc-100"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5 text-zinc-400" />
             清理歷史
           </button>
 
@@ -117,19 +118,18 @@ export function ModeBanner() {
             type="button"
             disabled={paused}
             onClick={() => void triggerNow()}
-            className="flex min-h-9 items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex min-h-9 items-center gap-1.5 rounded bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Sparkles className="h-3.5 w-3.5" />
             立即分析一次
           </button>
 
           <button
             type="button"
             onClick={() => void toggleKillSwitch()}
-            className={`flex min-h-9 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            className={`flex min-h-9 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold transition ${
               paused
-                ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
-                : "bg-rose-600 text-white shadow-lg shadow-rose-600/20 hover:bg-rose-500"
+                ? "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
+                : "border border-zinc-700 bg-[#111113] text-zinc-300 hover:border-rose-500/60 hover:text-rose-400"
             }`}
           >
             {paused ? (
@@ -148,7 +148,7 @@ export function ModeBanner() {
       </div>
 
       {paused && (
-        <div className="border-t border-rose-500/30 bg-rose-950/60 px-4 py-1.5 text-center text-xs font-medium text-rose-200">
+        <div className="border-t border-rose-500/30 bg-rose-950/40 px-4 py-1.5 text-center text-xs font-medium text-rose-200">
           <Pause className="mr-1.5 inline h-3.5 w-3.5" />
           引擎目前已由 Kill Switch 暫停：停止掃描、停止呼叫 LLM、停止新下單。
         </div>

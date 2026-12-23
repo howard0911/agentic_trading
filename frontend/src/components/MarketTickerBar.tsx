@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
-import { Activity, Clock, Globe, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
 import type { MarketQuote, PolymarketQuote } from "@/types/bot";
 
@@ -24,79 +22,7 @@ function formatCompactUsd(val: number): string {
   return `$${val.toFixed(0)}`;
 }
 
-function PolymarketCard({
-  quote,
-  paused,
-  onAnalyze,
-}: {
-  quote: PolymarketQuote;
-  paused: boolean;
-  onAnalyze: (marketId: string) => void;
-}) {
-  const yesPct = Math.round(quote.yes_price * 100);
-  const noPct = Math.round(quote.no_price * 100);
-
-  const isKalshi = quote.question.startsWith("[Kalshi]");
-  const displayQuestion = isKalshi
-    ? quote.question.replace("[Kalshi]", "").trim()
-    : quote.question;
-
-  return (
-    <div className="flex flex-col justify-between rounded-lg border border-purple-500/25 bg-slate-900/75 px-4 py-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="mb-1 flex items-center gap-1.5">
-            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-xs font-semibold text-purple-300">
-              {isKalshi ? "KALSHI" : "POLYMARKET"}
-            </span>
-            <span className="inline-flex items-center gap-0.5 text-xs text-slate-400">
-              <Clock className="h-3 w-3" />
-              {formatExpiryShort(quote.end_date)}
-            </span>
-          </div>
-          <h3 className="line-clamp-2 min-h-[2.25rem] text-xs font-semibold leading-snug text-slate-100">
-            {displayQuestion}
-          </h3>
-        </div>
-
-        <button
-          type="button"
-          disabled={paused}
-          onClick={() => onAnalyze(quote.market_id)}
-          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-purple-500/40 bg-purple-500/15 px-2.5 py-1.5 text-xs font-medium text-purple-200 transition hover:bg-purple-500/30 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          分析
-        </button>
-      </div>
-
-      <div className="mt-3">
-        <div className="mb-1 flex items-center justify-between text-xs font-bold tabular-nums">
-          <span className="text-emerald-300">
-            YES ${quote.yes_price.toFixed(2)} ({yesPct}%)
-          </span>
-          <span className="text-rose-300">
-            NO ${quote.no_price.toFixed(2)} ({noPct}%)
-          </span>
-        </div>
-        <div className="flex h-2 w-full overflow-hidden rounded-full bg-rose-500/35">
-          <div
-            className="h-full w-full origin-left bg-emerald-400 transition-transform duration-300"
-            style={{ transform: `scaleX(${Math.max(0.01, yesPct / 100)})` }}
-          />
-        </div>
-      </div>
-
-      <div className="mt-2 flex items-center justify-between text-xs tabular-nums text-slate-400">
-        <span>價差 ${quote.spread.toFixed(2)}</span>
-        <span>24h 量 {formatCompactUsd(quote.volume_24h)}</span>
-        <span>流動性 {formatCompactUsd(quote.liquidity)}</span>
-      </div>
-    </div>
-  );
-}
-
-function QuoteCard({
+function CexRow({
   quote,
   paused,
   onAnalyze,
@@ -115,52 +41,45 @@ function QuoteCard({
       setFlash("down");
     }
     prevRef.current = quote.price;
-    const t = setTimeout(() => setFlash(null), 500);
+    const t = setTimeout(() => setFlash(null), 400);
     return () => clearTimeout(t);
   }, [quote.price]);
 
   const isUp = quote.change_24h_pct >= 0;
 
   return (
-    <motion.div
-      animate={{
-        borderColor:
-          flash === "up"
-            ? "rgba(16, 185, 129, 0.7)"
-            : flash === "down"
-            ? "rgba(244, 63, 94, 0.7)"
-            : "rgba(30, 41, 59, 1)",
-      }}
-      transition={{ duration: 0.35 }}
-      className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-4 py-3"
-    >
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-zinc-900/50">
+      <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-bold text-white">{quote.symbol}</span>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs font-medium uppercase text-slate-400">
+          <span className="font-mono text-sm font-semibold text-zinc-100">
+            {quote.symbol}
+          </span>
+          <span
+            className={`font-mono text-xs font-medium tabular-nums ${
+              isUp ? "text-emerald-400" : "text-rose-400"
+            }`}
+          >
+            {isUp ? "+" : ""}
+            {quote.change_24h_pct.toFixed(2)}%
+          </span>
+          <span className="hidden rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-500 sm:inline-block">
             {quote.exchange}
           </span>
         </div>
-
-        <button
-          type="button"
-          disabled={paused}
-          onClick={() => onAnalyze(quote.symbol)}
-          className="inline-flex min-h-8 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          分析
-        </button>
+        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500">
+          24h 低 ${quote.low_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })} · 高 $
+          {quote.high_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+        </div>
       </div>
 
-      <div className="mt-2 flex items-baseline justify-between gap-2">
+      <div className="flex shrink-0 items-center gap-3">
         <span
-          className={`text-xl font-bold tabular-nums transition-colors ${
+          className={`font-mono text-sm font-semibold tabular-nums transition-colors ${
             flash === "up"
-              ? "text-emerald-300"
+              ? "text-emerald-400"
               : flash === "down"
-              ? "text-rose-300"
-              : "text-slate-100"
+                ? "text-rose-400"
+                : "text-zinc-100"
           }`}
         >
           $
@@ -169,29 +88,76 @@ function QuoteCard({
             maximumFractionDigits: 2,
           })}
         </span>
-
-        <span
-          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
-            isUp
-              ? "bg-emerald-500/15 text-emerald-300"
-              : "bg-rose-500/15 text-rose-300"
-          }`}
+        <button
+          type="button"
+          disabled={paused}
+          onClick={() => onAnalyze(quote.symbol)}
+          className="min-h-8 rounded border border-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {isUp ? (
-            <TrendingUp className="h-3 w-3" />
-          ) : (
-            <TrendingDown className="h-3 w-3" />
-          )}
-          {isUp ? "+" : ""}
-          {quote.change_24h_pct.toFixed(2)}%
-        </span>
+          分析 →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PredictionRow({
+  quote,
+  paused,
+  onAnalyze,
+}: {
+  quote: PolymarketQuote;
+  paused: boolean;
+  onAnalyze: (marketId: string) => void;
+}) {
+  const yesPct = Math.round(quote.yes_price * 100);
+  const noPct = Math.round(quote.no_price * 100);
+  const isKalshi = quote.question.startsWith("[Kalshi]");
+  const displayQuestion = isKalshi
+    ? quote.question.replace("[Kalshi]", "").trim()
+    : quote.question;
+
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-zinc-900/50">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-zinc-400">
+            {isKalshi ? "Kalshi" : "Polymarket"}
+          </span>
+          <h3 className="truncate text-xs font-medium text-zinc-100" title={displayQuestion}>
+            {displayQuestion}
+          </h3>
+        </div>
+
+        <div className="mt-1.5 flex items-center gap-2 font-mono text-[11px] tabular-nums">
+          <span className="text-emerald-400">
+            YES ${quote.yes_price.toFixed(2)} ({yesPct}%)
+          </span>
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-rose-500/35">
+            <div
+              className="h-full w-full origin-left bg-emerald-500 transition-transform duration-300"
+              style={{ transform: `scaleX(${Math.max(0.01, yesPct / 100)})` }}
+            />
+          </div>
+          <span className="text-rose-400">NO {noPct}%</span>
+        </div>
+
+        <div className="mt-1 flex items-center gap-3 font-mono text-[11px] tabular-nums text-zinc-500">
+          <span>價差 ${quote.spread.toFixed(2)}</span>
+          <span>量 {formatCompactUsd(quote.volume_24h)}</span>
+          <span>{formatExpiryShort(quote.end_date)}</span>
+        </div>
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-xs tabular-nums text-slate-400">
-        <span>24h 低 ${quote.low_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
-        <span>24h 高 ${quote.high_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
-      </div>
-    </motion.div>
+      <button
+        type="button"
+        disabled={paused}
+        onClick={() => onAnalyze(quote.market_id)}
+        className="min-h-8 shrink-0 rounded border border-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        分析 →
+      </button>
+    </div>
   );
 }
 
@@ -199,28 +165,21 @@ export function MarketTickerBar() {
   const { marketQuotes, polymarketQuotes, paused, triggerNow } = useBotStore();
 
   return (
-    <section className="space-y-4 rounded-xl border border-slate-800 bg-[#121826] p-4">
-      <div>
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-slate-100">
-              CEX 即時市場行情（每 3 秒自動更新）
-            </h2>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            點任一項目右側「分析」可立即喚醒多 Agent 辯論
-          </span>
+    <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="rounded-md border border-[#222226] bg-[#111113] lg:col-span-6">
+        <div className="flex items-center justify-between border-b border-[#222226] px-4 py-2.5">
+          <h2 className="text-xs font-semibold text-zinc-100">CEX 現貨行情</h2>
+          <span className="font-mono text-xs text-zinc-500">每 3 秒更新</span>
         </div>
 
         {marketQuotes.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-800 py-5 text-center text-xs text-slate-400">
+          <div className="px-4 py-8 text-center text-xs text-zinc-500">
             正在連線交易所抓取即時行情...
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="divide-y divide-[#1d1d21]">
             {marketQuotes.map((quote) => (
-              <QuoteCard
+              <CexRow
                 key={quote.symbol}
                 quote={quote}
                 paused={paused}
@@ -231,27 +190,20 @@ export function MarketTickerBar() {
         )}
       </div>
 
-      <div className="border-t border-slate-800/80 pt-3">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-purple-400" />
-            <h2 className="text-sm font-semibold text-slate-100">
-              熱門預測市場（Kalshi / Polymarket 即時 YES/NO 賠率）
-            </h2>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            點「分析」將喚醒預測市場情報員結合新聞估算真實勝率
-          </span>
+      <div className="rounded-md border border-[#222226] bg-[#111113] lg:col-span-6">
+        <div className="flex items-center justify-between border-b border-[#222226] px-4 py-2.5">
+          <h2 className="text-xs font-semibold text-zinc-100">熱門預測市場</h2>
+          <span className="font-mono text-xs text-zinc-500">YES / NO 即時賠率</span>
         </div>
 
         {polymarketQuotes.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-800 py-4 text-center text-xs text-slate-400">
+          <div className="px-4 py-8 text-center text-xs text-zinc-500">
             正在載入高流動性活躍預測事件...
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="divide-y divide-[#1d1d21]">
             {polymarketQuotes.map((quote) => (
-              <PolymarketCard
+              <PredictionRow
                 key={quote.market_id}
                 quote={quote}
                 paused={paused}

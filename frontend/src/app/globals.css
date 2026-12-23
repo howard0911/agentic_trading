@@ -4,15 +4,22 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #0b0f17;
-  --bg-surface: #121826;
-  --border-subtle: #1e293b;
+  --bg-canvas: #09090b;
+  --bg-surface: #111113;
+  --bg-elevated: #0c0c0e;
+  --border-subtle: #222226;
 }
 
 body {
   background-color: var(--bg-canvas);
-  color: #e2e8f0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+  color: #f4f4f5;
+  font-family: var(--font-plex-sans), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Noto Sans TC", sans-serif;
+}
+
+.font-mono {
+  font-family: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
 }
 
 @layer base {
@@ -20,8 +27,27 @@ body {
   a:focus-visible,
   input:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid #38bdf8;
+    outline: 2px solid #e4e4e7;
     outline-offset: 2px;
+  }
+}
+
+@keyframes nodeScanBar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.animate-node-scan {
+  animation: nodeScanBar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-node-scan {
+    animation: none;
   }
 }
 

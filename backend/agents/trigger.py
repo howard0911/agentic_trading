@@ -17,6 +17,7 @@ class TriggerResult:
 def evaluate_cex_trigger(
     snapshot: CexMarketSnapshot,
     force: bool,
+    min_change_15m_pct: float = 0.25,
 ) -> TriggerResult:
     """Decide whether a CEX snapshot warrants waking the LLM pipeline."""
     if force:
@@ -24,18 +25,19 @@ def evaluate_cex_trigger(
             should_wake_llm=True,
             reason=(
                 f"手動觸發 {snapshot.exchange.upper()} {snapshot.symbol} "
-                f"即時分析（現價 ${snapshot.price:,.2f}，15m {snapshot.change_15m_pct:+.2f}%，RSI {snapshot.rsi14}）。"
+                f"即時分析（現價 ${snapshot.price:,.2f}，15m {snapshot.change_15m_pct:+.2f}%，"
+                f"4h {snapshot.trend_4h}，RSI {snapshot.rsi14}）。"
             ),
         )
 
     reasons: list[str] = []
-    if abs(snapshot.change_15m_pct) >= 0.45:
+    if abs(snapshot.change_15m_pct) >= min_change_15m_pct:
         reasons.append(f"15m 波動 {snapshot.change_15m_pct:+.2f}%")
-    if snapshot.rsi14 <= 35.0:
-        reasons.append(f"RSI 超賣 ({snapshot.rsi14})")
-    elif snapshot.rsi14 >= 68.0:
+    if snapshot.rsi14 <= 38.0:
+        reasons.append(f"RSI 偏低 ({snapshot.rsi14})")
+    elif snapshot.rsi14 >= 65.0:
         reasons.append(f"RSI 偏熱 ({snapshot.rsi14})")
-    if snapshot.volume_ratio >= 1.5:
+    if snapshot.volume_ratio >= 1.35:
         reasons.append(f"成交量放大 {snapshot.volume_ratio}x")
 
     if reasons:

@@ -18,38 +18,31 @@ function formatExpiryCountdown(expiresAt?: string | null): string | null {
   if (!expiresAt) return null;
   const ms = Date.parse(expiresAt) - Date.now();
   if (Number.isNaN(ms)) return null;
-  if (ms <= 0) return "已到期／結算中";
+  if (ms <= 0) return "已到期";
   const totalMinutes = Math.floor(ms / 60_000);
   const days = Math.floor(totalMinutes / 1440);
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const mins = totalMinutes % 60;
-  if (days > 0) return `到期倒數 ${days} 天 ${hours} 小時`;
-  return `到期倒數 ${hours} 小時 ${mins} 分`;
+  if (days > 0) return `剩 ${days} 天 ${hours} 時`;
+  return `剩 ${hours} 時 ${mins} 分`;
 }
 
 export function PositionCardList({ positions }: { positions: Position[] }) {
   return (
-    <section className="rounded-xl border border-slate-800 bg-[#121826] p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-100">
-            持倉安全帶（即時停利／停損進度條）
-          </h2>
-          <p className="text-xs text-slate-400">
-            游標越靠左邊紅線越危險；觸及紅線或綠線會自動模擬平倉
-          </p>
-        </div>
-        <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-          {positions.length} 筆開倉中
+    <section className="rounded-md border border-[#222226] bg-[#111113]">
+      <div className="flex items-center justify-between border-b border-[#222226] px-4 py-2.5">
+        <h2 className="text-xs font-semibold text-zinc-100">開倉持倉</h2>
+        <span className="font-mono text-xs tabular-nums text-zinc-500">
+          {positions.length} 筆 · 停損／現價／停利進度軌
         </span>
       </div>
 
       {positions.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-800 py-10 text-center text-xs text-slate-400">
-          目前尚無持倉 — 等待核准待審工單，或切至「自動模式」讓機器人自動開倉。
+        <div className="px-4 py-10 text-center text-xs text-zinc-500">
+          目前尚無持倉 — 等待核准工單或切換至自動模式。
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="divide-y divide-[#1d1d21]">
           <AnimatePresence>
             {positions.map((pos) => {
               const range = Math.max(0.0001, pos.take_profit - pos.stop_loss);
@@ -64,51 +57,38 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                 <motion.div
                   key={pos.id}
                   layout
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  className={`rounded-lg border p-4 transition-colors ${
-                    nearStop
-                      ? "border-rose-500/70 bg-rose-950/20"
-                      : "border-slate-800 bg-slate-900/70"
+                  exit={{ opacity: 0 }}
+                  className={`px-4 py-3.5 transition-colors ${
+                    nearStop ? "border-l-2 border-rose-500 bg-rose-950/15" : ""
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                          pos.market === "polymarket"
-                            ? "bg-purple-500/20 text-purple-300"
-                            : "bg-sky-500/20 text-sky-300"
-                        }`}
-                      >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-zinc-400">
                         {pos.market === "polymarket"
                           ? pos.title.includes("Kalshi")
                             ? "Kalshi"
                             : "Polymarket"
                           : "CEX"}
                       </span>
-                      <span className="text-sm font-semibold text-white">
+                      <span className="font-mono text-sm font-semibold text-zinc-100">
                         {pos.symbol}
                       </span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums ${
+                        className={`font-mono text-xs font-medium tabular-nums ${
                           pos.side === "YES"
-                            ? "bg-emerald-500/20 text-emerald-300"
+                            ? "text-emerald-400"
                             : pos.side === "NO"
-                            ? "bg-rose-500/20 text-rose-300"
-                            : "bg-slate-800 text-slate-300"
+                              ? "text-rose-400"
+                              : "text-zinc-400"
                         }`}
                       >
                         {pos.side} · ${pos.size_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
                       </span>
-                      {pos.market === "polymarket" && (
-                        <span className="rounded border border-purple-500/30 bg-purple-950/40 px-1.5 py-0.5 text-xs text-purple-200">
-                          二元合約 $0.01–$0.99
-                        </span>
-                      )}
                       {pos.market === "polymarket" && formatExpiryCountdown(pos.expires_at) && (
-                        <span className="inline-flex items-center gap-1 text-xs text-amber-300">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-400">
                           <Clock className="h-3 w-3" />
                           {formatExpiryCountdown(pos.expires_at)}
                         </span>
@@ -116,7 +96,7 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                     </div>
 
                     <div
-                      className={`text-sm font-bold tabular-nums ${
+                      className={`font-mono text-xs font-semibold tabular-nums ${
                         isProfit ? "text-emerald-400" : "text-rose-400"
                       }`}
                     >
@@ -130,31 +110,35 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                     </div>
                   </div>
 
-                  <p className="mt-1 text-xs text-slate-400">{pos.title}</p>
+                  <p className="mt-1 truncate text-xs text-zinc-500">{pos.title}</p>
 
-                  <div className="mt-4">
-                    <div className="relative h-3 w-full rounded-full bg-gradient-to-r from-rose-500/40 via-slate-700 to-emerald-500/40">
-                      <motion.div
-                        className={`absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md ${
+                  <div className="mt-3">
+                    <div className="relative h-1 w-full rounded-full bg-zinc-800">
+                      <div
+                        className={`absolute left-0 top-0 h-full rounded-full ${
                           nearStop
-                            ? "bg-rose-500"
+                            ? "bg-rose-500/80"
                             : isProfit
-                            ? "bg-emerald-400"
-                            : "bg-amber-400"
+                              ? "bg-emerald-500/75"
+                              : "bg-amber-400/75"
                         }`}
+                        style={{ width: `${ratio * 100}%` }}
+                      />
+                      <motion.div
+                        className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-zinc-950 bg-zinc-100"
                         animate={{ left: `${ratio * 100}%` }}
-                        transition={{ type: "spring", stiffness: 220, damping: 24 }}
+                        transition={{ type: "spring", stiffness: 240, damping: 26 }}
                       />
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
-                      <span className="text-rose-400">
+                    <div className="mt-2 flex items-center justify-between font-mono text-[11px] tabular-nums">
+                      <span className="text-zinc-500">
                         停損 {formatMarketPrice(pos, pos.stop_loss)}
                       </span>
-                      <span className="font-semibold text-slate-100">
+                      <span className="font-semibold text-zinc-200">
                         現價 {formatMarketPrice(pos, pos.current_price)}
                       </span>
-                      <span className="text-emerald-400">
+                      <span className="text-zinc-500">
                         停利 {formatMarketPrice(pos, pos.take_profit)}
                       </span>
                     </div>

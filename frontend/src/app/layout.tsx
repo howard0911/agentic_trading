@@ -1,11 +1,26 @@
 import type { Metadata } from "next";
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 import "@xyflow/react/dist/style.css";
 
+const plexSans = IBM_Plex_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-plex-sans",
+  display: "swap",
+});
+
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-plex-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Agentic Trading Desk — Multi-Agent CEX & Polymarket",
+  title: "Agentic Trading Desk — 多市場自動交易桌",
   description:
-    "24/7 multi-agent trading dashboard with real-time animated decision pipeline and deterministic risk controls.",
+    "24/7 dual-market multi-agent trading desk with live execution pipeline and deterministic risk controls.",
 };
 
 export default function RootLayout({
@@ -14,8 +29,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-Hant" className="dark">
-      <body className="min-h-screen antialiased selection:bg-emerald-500/30">
+    <html
+      lang="zh-Hant"
+      className={`dark ${plexSans.variable} ${plexMono.variable}`}
+    >
+      <body className="min-h-screen antialiased selection:bg-zinc-700 selection:text-zinc-50">
         {children}
       </body>
     </html>

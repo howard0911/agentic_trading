@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Trash2, X, Calendar } from "lucide-react";
+import { Calendar, Trash2, X } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
 
 function toLocalDateInput(date: Date): string {
@@ -109,13 +109,13 @@ export function ClearHistoryModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="clear-history-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#121826] p-5 shadow-2xl">
+      <div className="w-full max-w-md rounded-md border border-[#27272a] bg-[#111113] p-5 shadow-2xl">
         <div className="flex items-center justify-between">
           <h2
             id="clear-history-title"
-            className="flex items-center gap-2 text-sm font-semibold text-slate-100"
+            className="flex items-center gap-2 text-sm font-semibold text-zinc-100"
           >
             <Trash2 className="h-4 w-4 text-rose-400" />
             清理歷史紀錄
@@ -124,35 +124,35 @@ export function ClearHistoryModal({
             type="button"
             aria-label="關閉視窗"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <p className="mt-1.5 text-xs text-slate-400">
-          選擇日期區間（留空代表全部歷史），刪除 SQLite 內對應的歷史紀錄並立即刷新畫面。
+        <p className="mt-1.5 text-xs text-zinc-400">
+          選擇日期區間（留空代表全部歷史），刪除對應紀錄並立即同步畫面。
         </p>
 
         <div className="mt-4 flex gap-2 text-xs">
           <button
             type="button"
             onClick={() => applyPreset("today")}
-            className="min-h-8 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 hover:border-sky-500/60 hover:text-sky-200"
+            className="min-h-8 rounded border border-zinc-800 bg-[#0c0c0e] px-3 py-1.5 text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
           >
             今天
           </button>
           <button
             type="button"
             onClick={() => applyPreset("7d")}
-            className="min-h-8 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 hover:border-sky-500/60 hover:text-sky-200"
+            className="min-h-8 rounded border border-zinc-800 bg-[#0c0c0e] px-3 py-1.5 text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
           >
             最近 7 天
           </button>
           <button
             type="button"
             onClick={() => applyPreset("all")}
-            className="min-h-8 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 hover:border-rose-500/60 hover:text-rose-200"
+            className="min-h-8 rounded border border-zinc-800 bg-[#0c0c0e] px-3 py-1.5 text-zinc-300 hover:border-rose-500/60 hover:text-rose-400"
           >
             全部歷史
           </button>
@@ -160,30 +160,30 @@ export function ClearHistoryModal({
 
         <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
           <label className="block">
-            <span className="mb-1 flex items-center gap-1 text-slate-400">
+            <span className="mb-1 flex items-center gap-1 text-zinc-400">
               <Calendar className="h-3.5 w-3.5" /> 開始日期
             </span>
             <input
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100 focus:border-sky-500"
+              className="w-full rounded border border-zinc-800 bg-[#0c0c0e] px-2.5 py-2 font-mono text-zinc-100 focus:border-zinc-400"
             />
           </label>
           <label className="block">
-            <span className="mb-1 flex items-center gap-1 text-slate-400">
+            <span className="mb-1 flex items-center gap-1 text-zinc-400">
               <Calendar className="h-3.5 w-3.5" /> 結束日期
             </span>
             <input
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100 focus:border-sky-500"
+              className="w-full rounded border border-zinc-800 bg-[#0c0c0e] px-2.5 py-2 font-mono text-zinc-100 focus:border-zinc-400"
             />
           </label>
         </div>
 
-        <div className="mt-4 space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-200">
+        <div className="mt-4 space-y-2 rounded border border-[#222226] bg-[#0c0c0e] p-3 text-xs text-zinc-200">
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
@@ -191,7 +191,7 @@ export function ClearHistoryModal({
               onChange={(e) => setIncludeTrades(e.target.checked)}
               className="h-4 w-4 accent-rose-500"
             />
-            <span>每筆成交紀錄（Trade History）</span>
+            <span>成交紀錄</span>
           </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
@@ -200,7 +200,7 @@ export function ClearHistoryModal({
               onChange={(e) => setIncludeEquity(e.target.checked)}
               className="h-4 w-4 accent-rose-500"
             />
-            <span>總淨值曲線紀錄（Equity Curve）</span>
+            <span>淨值曲線紀錄</span>
           </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
@@ -209,30 +209,28 @@ export function ClearHistoryModal({
               onChange={(e) => setIncludeEvents(e.target.checked)}
               className="h-4 w-4 accent-rose-500"
             />
-            <span>白話即時日誌流（Activity Feed）</span>
+            <span>即時日誌流</span>
           </label>
-          <div className="border-t border-slate-800 pt-2">
-            <label className="flex cursor-pointer items-center gap-2 text-amber-300">
+          <div className="border-t border-[#222226] pt-2">
+            <label className="flex cursor-pointer items-center gap-2 text-amber-400">
               <input
                 type="checkbox"
                 checked={resetAccount}
                 onChange={(e) => setResetAccount(e.target.checked)}
                 className="h-4 w-4 accent-amber-500"
               />
-              <span>
-                同時重置模擬帳戶（清空舊持倉／工單，總淨值與現金歸回初始值並歸零今日 LLM 花費）
-              </span>
+              <span>同時重置帳戶（清空舊持倉／工單並歸回初始餘額）</span>
             </label>
           </div>
         </div>
 
         {errorText && (
-          <p role="alert" className="mt-3 rounded-lg bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
+          <p role="alert" className="mt-3 rounded border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
             {errorText}
           </p>
         )}
         {feedback && (
-          <p role="status" className="mt-3 rounded-lg bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">
+          <p role="status" className="mt-3 rounded border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
             {feedback}
           </p>
         )}
@@ -241,7 +239,7 @@ export function ClearHistoryModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-9 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+            className="min-h-9 rounded border border-zinc-800 bg-[#0c0c0e] px-3.5 py-1.5 text-xs font-medium text-zinc-300 hover:text-zinc-100"
           >
             關閉
           </button>
@@ -249,7 +247,7 @@ export function ClearHistoryModal({
             type="button"
             disabled={submitting}
             onClick={() => void handleConfirm()}
-            className="flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+            className="flex min-h-9 items-center gap-1.5 rounded bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {submitting ? "清理中..." : "確認刪除"}

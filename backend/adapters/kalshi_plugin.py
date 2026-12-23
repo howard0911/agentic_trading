@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
 
 KalshiSigningKey = rsa.RSAPrivateKey | ed25519.Ed25519PrivateKey
 
-from adapters.models import PolymarketQuote, TradeSide, utc_now_iso
+from adapters.models import MarketType, PolymarketQuote, TradeSide, utc_now_iso
 from adapters.polymarket_plugin import (
     GOOGLE_NEWS_RSS_BASE,
     PolymarketMarketSnapshot,
@@ -35,6 +35,31 @@ KALSHI_API_PREFIX = "/trade-api/v2"
 def price_to_cents(price: float) -> int:
     """Convert a $0.01-$0.99 dollar price into Kalshi integer cents (1-99)."""
     return max(1, min(99, int(round(price * 100.0))))
+
+
+def format_kalshi_price(price: float) -> str:
+    """Format a $0.01-$0.99 dollar price to Kalshi V2 4-decimal fixed-point string aligned to $0.01."""
+    clamped = max(0.01, min(0.99, round(price, 2)))
+    return f"{clamped:.4f}"
+
+
+def build_kalshi_v2_order_payload(
+    ticker: str,
+    book_side: Literal["bid", "ask"],
+    contracts: int,
+    yes_limit_price: float,
+    client_order_id: str,
+) -> dict[str, object]:
+    """Build a Kalshi Create Order V2 payload using single-book bid/ask and fixed-point strings."""
+    return {
+        "ticker": ticker,
+        "side": book_side,
+        "count": f"{max(1, contracts)}.00",
+        "price": format_kalshi_price(yes_limit_price),
+        "time_in_force": "good_till_canceled",
+        "self_trade_prevention_type": "taker_at_cross",
+        "client_order_id": client_order_id[:64],
+    }
 
 
 def size_usd_to_contracts(size_usd: float, entry_price: float) -> int:
@@ -394,25 +419,26 @@ class KalshiPlugin:
         entry_price: float,
         client_order_id: str,
     ) -> dict[str, object]:
-        """Submit a real Kalshi YES/NO buy limit order with client_order_id."""
-        path = f"{KALSHI_API_PREFIX}/portfolio/orders"
+        """Submit a real Kalshi V2 YES/NO buy limit order with client_order_id."""
+        path = f"{KALSHI_API_PREFIX}/portfolio/events/orders"
         headers = self._auth_headers("POST", path)
-        kalshi_side = "yes" if side == TradeSide.YES else "no"
         contracts = size_usd_to_contracts(size_usd, entry_price)
-        limit_cents = price_to_cents(min(0.99, entry_price + 0.02))
 
-        payload: dict[str, object] = {
-            "ticker": ticker,
-            "action": "buy",
-            "side": kalshi_side,
-            "count": contracts,
-            "type": "limit",
-            "client_order_id": client_order_id,
-        }
-        if kalshi_side == "yes":
-            payload["yes_price"] = limit_cents
+        if side == TradeSide.YES:
+            book_side: Literal["bid", "ask"] = "bid"
+            yes_limit_price = min(0.99, entry_price + 0.02)
         else:
-            payload["no_price"] = limit_cents
+            # Buying NO at entry_price is equivalent to selling YES (ask) at (1 - entry_price)
+            book_side = "ask"
+            yes_limit_price = max(0.01, (1.0 - entry_price) - 0.02)
+
+        payload = build_kalshi_v2_order_payload(
+            ticker=ticker,
+            book_side=book_side,
+            contracts=contracts,
+            yes_limit_price=yes_limit_price,
+            client_order_id=client_order_id,
+        )
 
         resp = await self._client.post(path, headers=headers, json=payload)
         if resp.status_code >= 400:
@@ -428,25 +454,26 @@ class KalshiPlugin:
         exit_price: float,
         client_order_id: str,
     ) -> dict[str, object]:
-        """Submit a real Kalshi YES/NO sell limit order to close an open position."""
-        path = f"{KALSHI_API_PREFIX}/portfolio/orders"
+        """Submit a real Kalshi V2 YES/NO close limit order for an open position."""
+        path = f"{KALSHI_API_PREFIX}/portfolio/events/orders"
         headers = self._auth_headers("POST", path)
-        kalshi_side = "yes" if side == TradeSide.YES else "no"
         contracts = size_usd_to_contracts(size_usd, entry_price)
-        limit_cents = price_to_cents(max(0.01, exit_price - 0.02))
 
-        payload: dict[str, object] = {
-            "ticker": ticker,
-            "action": "sell",
-            "side": kalshi_side,
-            "count": contracts,
-            "type": "limit",
-            "client_order_id": f"{client_order_id}_close",
-        }
-        if kalshi_side == "yes":
-            payload["yes_price"] = limit_cents
+        if side == TradeSide.YES:
+            book_side: Literal["bid", "ask"] = "ask"
+            yes_limit_price = max(0.01, exit_price - 0.02)
         else:
-            payload["no_price"] = limit_cents
+            # Selling NO at exit_price is equivalent to buying YES (bid) at (1 - exit_price)
+            book_side = "bid"
+            yes_limit_price = min(0.99, (1.0 - exit_price) + 0.02)
+
+        payload = build_kalshi_v2_order_payload(
+            ticker=ticker,
+            book_side=book_side,
+            contracts=contracts,
+            yes_limit_price=yes_limit_price,
+            client_order_id=f"{client_order_id}_close",
+        )
 
         resp = await self._client.post(path, headers=headers, json=payload)
         if resp.status_code >= 400:

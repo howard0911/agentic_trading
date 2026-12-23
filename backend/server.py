@@ -52,7 +52,9 @@ class Settings(BaseSettings):
     broker_provider: Literal["paper", "alpaca", "ccxt"] = "paper"
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
-    cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
+    cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT,DOGE/USDT,AVAX/USDT,LINK/USDT"
+    scan_interval_sec: float = 30.0
+    cex_trigger_change_pct: float = 0.25
     cex_api_key: str = ""
     cex_api_secret: str = ""
     alpaca_api_key: str = ""
@@ -65,7 +67,7 @@ class Settings(BaseSettings):
     kalshi_private_key_path: str = ""
     polymarket_live_enabled: bool = False
     polymarket_private_key: str = ""
-    polymarket_top_limit: int = 3
+    polymarket_top_limit: int = 6
     polymarket_min_liquidity: float = 10000.0
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
@@ -163,6 +165,8 @@ else:
         pm_top_limit=settings.polymarket_top_limit,
         pm_min_liquidity_usd=settings.polymarket_min_liquidity,
         risk_config=risk_config,
+        scan_interval_sec=settings.scan_interval_sec,
+        cex_trigger_change_pct=settings.cex_trigger_change_pct,
     )
 
 
