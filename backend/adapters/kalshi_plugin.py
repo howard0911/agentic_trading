@@ -153,84 +153,111 @@ class KalshiPlugin:
         yes_ask = _parse_dollar_field(item, "yes_ask_dollars", "yes_ask")
         last_p = _parse_dollar_field(item, "last_price_dollars", "last_price")
 
-        if yes_bid is not None and yes_ask is not None and yes_ask >= yes_bid and yes_ask > 0:
+        if (
+            yes_bid is not None
+            and yes_ask is not None
+            and yes_ask >= yes_bid
+            and 0.01 <= yes_bid <= 0.98
+            and 0.02 <= yes_ask <= 0.99
+        ):
             yes_p = (yes_bid + yes_ask) / 2.0
             spread = yes_ask - yes_bid
-        elif yes_ask is not None and 0.01 <= yes_ask <= 0.99:
-            yes_p = yes_ask
-            spread = 0.02
-        elif last_p is not None and 0.01 <= last_p <= 0.99:
+        elif last_p is not None and 0.02 <= last_p <= 0.98:
             yes_p = last_p
-            spread = 0.02
+            spread = (
+                (yes_ask - yes_bid)
+                if (yes_bid is not None and yes_ask is not None and yes_ask >= yes_bid)
+                else 0.05
+            )
+        elif yes_bid is not None and 0.02 <= yes_bid <= 0.98:
+            yes_p = yes_bid
+            spread = (yes_ask - yes_bid) if (yes_ask is not None and yes_ask >= yes_bid) else 0.05
+        elif yes_ask is not None and 0.02 <= yes_ask <= 0.98:
+            yes_p = yes_ask
+            spread = 0.05
         else:
             yes_p = 0.50
             spread = 0.05
 
         yes_p = round(max(0.01, min(0.99, yes_p)), 4)
         no_p = round(max(0.01, min(0.99, 1.0 - yes_p)), 4)
-        return yes_p, no_p, round(max(0.0, spread), 4)
+        return yes_p, no_p, round(max(0.0, min(0.99, spread)), 4)
 
     async def fetch_top_quotes(
         self,
         limit: int,
         min_liquidity_usd: float,
     ) -> list[PolymarketQuote]:
-        """Fetch active binary Kalshi markets (excluding multi-leg parlays) formatted for UI."""
+        """Fetch active binary Kalshi events via /events (excluding parlays and <6h expiries)."""
         resp = await self._client.get(
-            f"{KALSHI_API_PREFIX}/markets",
-            params={"status": "open", "limit": 100, "mve_filter": "exclude"},
+            f"{KALSHI_API_PREFIX}/events",
+            params={"status": "open", "with_nested_markets": "true", "limit": 60},
         )
         resp.raise_for_status()
-        raw_markets = resp.json().get("markets") or []
+        events = resp.json().get("events") or []
         now = utc_now_iso()
 
         candidates: list[PolymarketQuote] = []
         fallback: list[PolymarketQuote] = []
+        seen_events: set[str] = set()
 
-        for item in raw_markets:
-            if not isinstance(item, dict):
+        for ev in events:
+            if not isinstance(ev, dict):
                 continue
-            ticker = str(item.get("ticker") or "").strip()
-            title = str(item.get("title") or ticker).strip()
-            if not ticker:
+            ev_ticker = str(ev.get("event_ticker") or "")
+            if ev_ticker in seen_events:
                 continue
-
-            yes_p, no_p, spread = self._extract_prices(item)
-            end_date = item.get("close_time") or item.get("expected_expiration_time")
-            hours_left = _compute_hours_to_expiry(str(end_date)) if end_date else None
-            if hours_left is not None and hours_left <= 0.5:
+            markets = ev.get("markets") or []
+            if not isinstance(markets, list):
                 continue
 
-            vol_24h = float(item.get("volume_24h") or item.get("volume") or 0.0)
-            liq_raw = item.get("liquidity_dollars") or item.get("open_interest") or 0.0
-            try:
-                liquidity = float(str(liq_raw))
-            except ValueError:
-                liquidity = 0.0
+            for item in markets:
+                if not isinstance(item, dict):
+                    continue
+                ticker = str(item.get("ticker") or "").strip()
+                if not ticker or ticker.startswith("KXMVE"):
+                    continue
+                if str(item.get("status") or "").lower() not in ("open", "active", ""):
+                    continue
 
-            quote = PolymarketQuote(
-                market_id=ticker,
-                slug=str(item.get("event_ticker") or ticker),
-                question=f"[Kalshi] {title}",
-                yes_token_id=f"{ticker}:YES",
-                no_token_id=f"{ticker}:NO",
-                yes_price=yes_p,
-                no_price=no_p,
-                spread=spread,
-                volume_24h=round(vol_24h, 2),
-                liquidity=round(max(liquidity, min_liquidity_usd), 2),
-                end_date=str(end_date) if end_date else None,
-                updated_at=now,
-            )
-            if 0.04 <= yes_p <= 0.96 and spread <= 0.25:
-                candidates.append(quote)
-            else:
+                title = str(item.get("title") or ev.get("title") or ticker).strip()
+                yes_p, no_p, spread = self._extract_prices(item)
+                end_date = item.get("close_time") or item.get("expected_expiration_time")
+                hours_left = _compute_hours_to_expiry(str(end_date)) if end_date else None
+                if hours_left is not None and hours_left < 6.0:
+                    continue
+
+                vol_24h = float(item.get("volume_24h") or item.get("volume") or 0.0)
+                liq_raw = item.get("liquidity_dollars") or item.get("open_interest") or 0.0
+                try:
+                    liquidity = float(str(liq_raw))
+                except ValueError:
+                    liquidity = 0.0
+
+                quote = PolymarketQuote(
+                    market_id=ticker,
+                    slug=ev_ticker or ticker,
+                    question=f"[Kalshi] {title}",
+                    yes_token_id=f"{ticker}:YES",
+                    no_token_id=f"{ticker}:NO",
+                    yes_price=yes_p,
+                    no_price=no_p,
+                    spread=spread,
+                    volume_24h=round(vol_24h, 2),
+                    liquidity=round(max(liquidity, min_liquidity_usd), 2),
+                    end_date=str(end_date) if end_date else None,
+                    updated_at=now,
+                )
+                if 0.10 <= yes_p <= 0.90:
+                    candidates.append(quote)
+                    seen_events.add(ev_ticker)
+                    break
                 fallback.append(quote)
 
         candidates.sort(key=lambda q: (q.volume_24h, -q.spread), reverse=True)
         selected = candidates[:limit]
         if len(selected) < limit:
-            fallback.sort(key=lambda q: q.volume_24h, reverse=True)
+            fallback.sort(key=lambda q: (q.volume_24h, -q.spread), reverse=True)
             selected.extend(fallback[: limit - len(selected)])
 
         self._quote_cache = {q.market_id: q for q in selected}

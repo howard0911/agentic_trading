@@ -27,7 +27,7 @@ const NODE_META: Record<
 > = {
   trigger: { title: "1. 免費濾網", subtitle: "Python 異動檢查", x: 10, y: 105 },
   cex_analyst: { title: "2a. CEX 分析師", subtitle: "隔離 ccxt 插件", x: 200, y: 30 },
-  pm_analyst: { title: "2b. Polymarket", subtitle: "新聞與勝率估算", x: 200, y: 180 },
+  pm_analyst: { title: "2b. 預測市場", subtitle: "新聞與勝率估算", x: 200, y: 180 },
   bull: { title: "3a. 多方辯手", subtitle: "看多證據", x: 400, y: 30 },
   bear: { title: "3b. 空方辯手", subtitle: "風險反駁", x: 400, y: 180 },
   chief: { title: "4. 決策主腦", subtitle: "JSON 提案 + 記憶", x: 590, y: 105 },

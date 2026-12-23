@@ -525,6 +525,7 @@ class LiveCexOrchestrator:
             last_entry = self._pm_last_run.get(market_id)
             last_at = last_entry[0] if last_entry is not None else None
             last_yes = last_entry[1] if last_entry is not None else None
+            is_kalshi_demo = getattr(self._polymarket, "env", None) == "demo"
             trigger = evaluate_polymarket_trigger(
                 snapshot=snapshot,
                 min_liquidity_usd=self._pm_min_liquidity_usd,
@@ -534,6 +535,7 @@ class LiveCexOrchestrator:
                 last_yes_price=last_yes,
                 cooldown_sec=self._pm_cooldown_sec,
                 min_price_move=self._pm_min_price_move,
+                max_spread=0.95 if is_kalshi_demo else 0.08,
             )
             if not trigger.should_wake_llm:
                 await self._set_node(
@@ -544,7 +546,10 @@ class LiveCexOrchestrator:
             self._pm_last_run[market_id] = (now_mono, snapshot.yes_price)
 
             pm_symbol = f"PM-{snapshot.market_id}"
-            await self._reset_pipeline(f"Polymarket: {snapshot.question[:40]}", MarketType.POLYMARKET)
+            is_kalshi = snapshot.question.startswith("[Kalshi]")
+            pm_vendor = "Kalshi" if is_kalshi else "Polymarket"
+            clean_q = snapshot.question.removeprefix("[Kalshi]").strip()
+            await self._reset_pipeline(f"{pm_vendor}: {clean_q[:40]}", MarketType.POLYMARKET)
             await self._set_node(
                 "trigger", NodeStatus.PASSED, trigger.reason, "免費濾網", None, 0.0, market=MarketType.POLYMARKET
             )
@@ -573,12 +578,13 @@ class LiveCexOrchestrator:
 
             pm_context = self._format_polymarket_prompt(snapshot)
 
-            # 1. Isolated Polymarket Superforecasting Analyst Agent
+            # 1. Isolated Prediction Market Superforecasting Analyst Agent
+            analyst_tag = f"{pm_vendor} 情報員"
             await self._set_node(
                 "pm_analyst",
                 NodeStatus.RUNNING,
                 f"{self._llm.model} 正在結合新聞與盤口賠率估算真實勝率...",
-                "Polymarket 情報員",
+                analyst_tag,
                 None,
                 0.0,
                 market=MarketType.POLYMARKET,
@@ -615,7 +621,7 @@ class LiveCexOrchestrator:
                     f"[{pm_res.parsed.recommended_side} · 估計勝率 {int(pm_res.parsed.estimated_yes_prob * 100)}% · "
                     f"Edge {pm_res.parsed.edge_pct:+.1f}% · {pm_res.model_used}] {pm_res.parsed.summary_zh}"
                 ),
-                "Polymarket 情報員",
+                analyst_tag,
                 None,
                 pm_res.cost_usd,
                 market=MarketType.POLYMARKET,
@@ -773,7 +779,7 @@ class LiveCexOrchestrator:
 
             # 5. Execution Gate (Ticket Mode vs Auto Paper Mode)
             client_order_id = new_id("ord")
-            title = f"Polymarket: {snapshot.question[:72]} ({side.value})"
+            title = f"{pm_vendor}: {clean_q[:72]} ({side.value})"
             if self.execution_mode == ExecutionMode.TICKET:
                 ticket = ExecutionTicket(
                     id=new_id("tkt"),

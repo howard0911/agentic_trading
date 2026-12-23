@@ -37,7 +37,11 @@ export function TicketModal() {
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-indigo-500/25 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">
-                      {ticket.market === "polymarket" ? "Polymarket" : "CEX"}
+                      {ticket.market === "polymarket"
+                        ? ticket.title.includes("Kalshi")
+                          ? "Kalshi"
+                          : "Polymarket"
+                        : "CEX"}
                     </span>
                     <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                       {ticket.side} ${ticket.size_usd.toFixed(0)}

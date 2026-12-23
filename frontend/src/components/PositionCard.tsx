@@ -82,7 +82,11 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                             : "bg-sky-500/20 text-sky-300"
                         }`}
                       >
-                        {pos.market === "polymarket" ? "Polymarket" : "CEX"}
+                        {pos.market === "polymarket"
+                          ? pos.title.includes("Kalshi")
+                            ? "Kalshi"
+                            : "Polymarket"
+                          : "CEX"}
                       </span>
                       <span className="text-sm font-semibold text-white">
                         {pos.symbol}

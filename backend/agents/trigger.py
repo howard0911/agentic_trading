@@ -62,6 +62,7 @@ def evaluate_polymarket_trigger(
     last_yes_price: float | None,
     cooldown_sec: float,
     min_price_move: float,
+    max_spread: float = 0.08,
 ) -> TriggerResult:
     """Decide whether a Polymarket binary event warrants waking the PM Analyst Agent."""
     if force:
@@ -81,10 +82,10 @@ def evaluate_polymarket_trigger(
                 "免費濾網略過。"
             ),
         )
-    if snapshot.spread > 0.08:
+    if snapshot.spread > max_spread:
         return TriggerResult(
             should_wake_llm=False,
-            reason=f"Polymarket 買賣價差過大（${snapshot.spread:.2f} > $0.08），免費濾網略過。",
+            reason=f"預測市場買賣價差過大（${snapshot.spread:.2f} > ${max_spread:.2f}），免費濾網略過。",
         )
     if snapshot.yes_price < 0.10 or snapshot.yes_price > 0.90:
         return TriggerResult(

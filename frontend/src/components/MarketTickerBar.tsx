@@ -36,13 +36,18 @@ function PolymarketCard({
   const yesPct = Math.round(quote.yes_price * 100);
   const noPct = Math.round(quote.no_price * 100);
 
+  const isKalshi = quote.question.startsWith("[Kalshi]");
+  const displayQuestion = isKalshi
+    ? quote.question.replace("[Kalshi]", "").trim()
+    : quote.question;
+
   return (
     <div className="flex flex-col justify-between rounded-xl border border-purple-500/25 bg-slate-900/75 px-4 py-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="mb-1 flex items-center gap-1.5">
             <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
-              POLYMARKET
+              {isKalshi ? "KALSHI" : "POLYMARKET"}
             </span>
             <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
               <Clock className="h-3 w-3" />
@@ -50,7 +55,7 @@ function PolymarketCard({
             </span>
           </div>
           <h3 className="line-clamp-2 text-xs font-semibold leading-snug text-slate-100">
-            {quote.question}
+            {displayQuestion}
           </h3>
         </div>
 
@@ -231,17 +236,17 @@ export function MarketTickerBar() {
           <div className="flex items-center gap-2">
             <Globe className="h-4 w-4 text-purple-400" />
             <h2 className="text-sm font-semibold text-slate-100">
-              Polymarket 熱門預測市場（即時 YES/NO 賠率 · 免費公開 API）
+              熱門預測市場（Kalshi / Polymarket 即時 YES/NO 賠率）
             </h2>
           </div>
           <span className="text-[11px] text-slate-400">
-            點「分析」將喚醒 Polymarket 情報員結合新聞估算真實勝率
+            點「分析」將喚醒預測市場情報員結合新聞估算真實勝率
           </span>
         </div>
 
         {polymarketQuotes.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-800 py-4 text-center text-xs text-slate-500">
-            正在載入 Polymarket 高流動性活躍事件...
+            正在載入高流動性活躍預測事件...
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
