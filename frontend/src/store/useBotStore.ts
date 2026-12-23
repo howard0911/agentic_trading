@@ -74,6 +74,7 @@ interface BotStore {
   marketQuotes: MarketQuote[];
   polymarketQuotes: PolymarketQuote[];
   setSelectedNode: (nodeId: PipelineNodeId | null) => void;
+  clearError: () => void;
   login: (password: string) => Promise<void>;
   fetchSnapshot: () => Promise<void>;
   applyEvent: (event: FeedEvent) => void;
@@ -122,6 +123,7 @@ export const useBotStore = create<BotStore>((set, get) => ({
   polymarketQuotes: [],
 
   setSelectedNode: (nodeId) => set({ selectedNodeId: nodeId }),
+  clearError: () => set({ error: null }),
 
   login: async (password) => {
     const res = await fetch(`${API_BASE}/api/auth/login`, {
@@ -561,6 +563,8 @@ export const useBotStore = create<BotStore>((set, get) => ({
       });
       if (res.status === 401) {
         set({ authRequired: true, authToken: null });
+      } else if (res.ok) {
+        set({ error: null });
       }
     } catch (err) {
       set({

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { MotionConfig } from "framer-motion";
+import { X } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
 import { ModeBanner } from "@/components/ModeBanner";
 import { EquityHeader } from "@/components/EquityHeader";
@@ -14,8 +15,22 @@ import { TradeHistory } from "@/components/TradeHistory";
 import { LoginGate } from "@/components/LoginGate";
 
 export default function DashboardPage() {
-  const { connectWs, positions, events, tradeHistory, error, authRequired, authToken } =
-    useBotStore();
+  const {
+    connectWs,
+    positions,
+    events,
+    tradeHistory,
+    error,
+    clearError,
+    authRequired,
+    authToken,
+  } = useBotStore();
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => clearError(), 6000);
+    return () => clearTimeout(timer);
+  }, [error, clearError]);
 
   useEffect(() => {
     if (authRequired) return;
@@ -36,10 +51,17 @@ export default function DashboardPage() {
           {error && (
             <div
               role="alert"
-              className="rounded-md border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200"
+              className="flex items-center justify-between gap-3 rounded-md border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200"
             >
-              後端連線提示：{error}（請確認 FastAPI 後端已啟動於{" "}
-              <code className="rounded bg-rose-900/50 px-1 font-mono">127.0.0.1:8000</code>）
+              <span>{error}</span>
+              <button
+                type="button"
+                aria-label="關閉提示"
+                onClick={clearError}
+                className="shrink-0 rounded p-1 text-rose-300 transition hover:bg-rose-900/50 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
