@@ -244,6 +244,7 @@ reconciler = ExchangeReconciler(
     notifier=notifier,
     symbols=symbols,
     pause_callback=_set_kill_switch_state,
+    kalshi=kalshi_plugin,
 )
 
 

@@ -23,6 +23,7 @@ from adapters.polymarket_plugin import (
     _build_news_query,
     _compute_hours_to_expiry,
 )
+from core.live_broker import ExternalPosition
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +310,54 @@ class KalshiPlugin:
         resp.raise_for_status()
         data = resp.json()
         return round(float(data.get("balance") or 0.0) / 100.0, 2)
+
+    async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
+        """Fetch real open Kalshi binary contract positions for local SQLite sync."""
+        if not self.can_trade:
+            return []
+        path = f"{KALSHI_API_PREFIX}/portfolio/positions"
+        headers = self._auth_headers("GET", path)
+        resp = await self._client.get(path, headers=headers)
+        if resp.status_code != 200:
+            return []
+
+        result: list[ExternalPosition] = []
+        for item in resp.json().get("market_positions") or []:
+            pos_count = int(item.get("position") or 0)
+            if pos_count == 0:
+                continue
+            ticker = str(item.get("ticker") or "").strip()
+            if not ticker:
+                continue
+            side = TradeSide.YES if pos_count > 0 else TradeSide.NO
+            contracts = abs(pos_count)
+            exposure_cents = float(item.get("market_exposure") or 0.0)
+            size_usd = round(exposure_cents / 100.0, 2) if exposure_cents > 0 else round(contracts * 0.50, 2)
+            entry_price = round(max(0.01, min(0.99, size_usd / max(contracts, 1))), 4)
+            try:
+                yes_p, no_p = await self.fetch_market_prices(ticker)
+                current_price = yes_p if side == TradeSide.YES else no_p
+            except Exception:
+                current_price = entry_price
+            pnl_pct = round(((current_price - entry_price) / entry_price) * 100.0, 2)
+            pnl_usd = round(size_usd * (pnl_pct / 100.0), 2)
+            result.append(
+                ExternalPosition(
+                    market=MarketType.POLYMARKET,
+                    symbol=f"PM-{ticker}",
+                    title=f"Kalshi 同步持倉 {ticker} ({side.value} x{contracts})",
+                    side=side,
+                    entry_price=entry_price,
+                    current_price=current_price,
+                    size_usd=size_usd,
+                    pnl_usd=pnl_usd,
+                    pnl_pct=pnl_pct,
+                    stop_loss=round(max(0.01, entry_price - 0.15), 3),
+                    take_profit=round(min(0.99, entry_price + 0.15), 3),
+                    expires_at=None,
+                )
+            )
+        return result
 
     async def place_binary_order(
         self,

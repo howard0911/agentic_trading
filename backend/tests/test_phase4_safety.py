@@ -35,7 +35,7 @@ from core.alpaca_broker import (
 from core.auth import issue_token, verify_password, verify_token
 from core.database import Database
 from core.event_bus import EventBus
-from core.live_broker import ExchangeSnapshot, LiveBroker
+from core.live_broker import ExchangeSnapshot, ExternalPosition, LiveBroker
 from core.notifier import TelegramNotifier
 from core.reconciler import ExchangeReconciler
 from core.risk_manager import RiskConfig, evaluate_trade_risk
@@ -248,12 +248,27 @@ class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             ab.fetch_exchange_state = fake_fetch  # type: ignore[method-assign]
+
+            async def fake_alpaca_pos() -> list[ExternalPosition]:
+                return [
+                    ExternalPosition(
+                        market=MarketType.CEX, symbol="SOL/USDT", title="Alpaca SOL",
+                        side=TradeSide.BUY, entry_price=150.0, current_price=155.0,
+                        size_usd=3000.0, pnl_usd=100.0, pnl_pct=3.33,
+                        stop_loss=145.5, take_profit=157.5, expires_at=None,
+                    )
+                ]
+
+            ab.fetch_open_positions_detail = fake_alpaca_pos  # type: ignore[method-assign]
             rec = ExchangeReconciler(db, bus, ab, notifier, ["BTC/USDT"], fake_pause)
             warnings = await rec.reconcile()
             self.assertEqual(warnings, [])
             self.assertEqual(paused_calls, [])
             bal, _, _ = await db.get_account_state()
             self.assertEqual(bal, 100000.0)
+            synced = await db.list_open_positions()
+            self.assertEqual(len(synced), 1)
+            self.assertEqual(synced[0].symbol, "SOL/USDT")
 
             await ab.close()
             await db.close()

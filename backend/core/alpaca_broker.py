@@ -20,13 +20,14 @@ from adapters.models import (
     Position,
     PositionStatus,
     TradeRecord,
+    TradeSide,
     TradingMode,
     new_id,
     utc_now_iso,
 )
 from core.database import Database
 from core.event_bus import EventBus
-from core.live_broker import ExchangeSnapshot
+from core.live_broker import ExchangeSnapshot, ExternalPosition
 from core.notifier import TelegramNotifier
 from core.paper_broker import PaperBroker
 
@@ -255,6 +256,46 @@ class AlpacaBroker(PaperBroker):
                 )
 
         return await super().close_position(position_id, real_exit_price, reason)
+
+    async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
+        """Fetch real open Alpaca crypto positions formatted for local SQLite sync."""
+        resp = await self._client.get("/positions")
+        if resp.status_code != 200:
+            return []
+        result: list[ExternalPosition] = []
+        for item in resp.json():
+            qty = float(item.get("qty") or 0.0)
+            if qty <= 1e-8:
+                continue
+            raw_sym = str(item.get("symbol") or "").upper()
+            base = raw_sym.removesuffix("USD").removesuffix("USDT").replace("/", "")
+            if not base:
+                continue
+            unified_sym = f"{base}/USDT"
+            entry_price = float(item.get("avg_entry_price") or 0.0)
+            current_price = float(item.get("current_price") or entry_price)
+            if entry_price <= 0:
+                continue
+            cost_basis = float(item.get("cost_basis") or (entry_price * qty))
+            pnl_usd = float(item.get("unrealized_pl") or ((current_price - entry_price) * qty))
+            pnl_pct = float(item.get("unrealized_plpc") or 0.0) * 100.0
+            result.append(
+                ExternalPosition(
+                    market=MarketType.CEX,
+                    symbol=unified_sym,
+                    title=f"Alpaca 同步持倉 {unified_sym} ({qty:.4f} {base})",
+                    side=TradeSide.BUY,
+                    entry_price=round(entry_price, 4),
+                    current_price=round(current_price, 4),
+                    size_usd=round(cost_basis, 2),
+                    pnl_usd=round(pnl_usd, 2),
+                    pnl_pct=round(pnl_pct, 2),
+                    stop_loss=round(entry_price * 0.97, 4),
+                    take_profit=round(entry_price * 1.05, 4),
+                    expires_at=None,
+                )
+            )
+        return result
 
     async def fetch_exchange_state(self, symbols: list[str]) -> ExchangeSnapshot:
         """Fetch real Alpaca cash, crypto positions, and open orders for reconciliation."""

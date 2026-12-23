@@ -15,6 +15,7 @@ from adapters.models import (
     Position,
     PositionStatus,
     TradeRecord,
+    TradeSide,
     TradingMode,
     new_id,
     utc_now_iso,
@@ -35,6 +36,24 @@ class ExchangeSnapshot:
     asset_totals: dict[str, float]
     open_order_client_ids: list[str]
     open_order_symbols: list[str]
+
+
+@dataclass(frozen=True)
+class ExternalPosition:
+    """Real open position fetched from Alpaca or Kalshi for startup sync."""
+
+    market: MarketType
+    symbol: str
+    title: str
+    side: TradeSide
+    entry_price: float
+    current_price: float
+    size_usd: float
+    pnl_usd: float
+    pnl_pct: float
+    stop_loss: float
+    take_profit: float
+    expires_at: str | None
 
 
 class LiveBroker(PaperBroker):
