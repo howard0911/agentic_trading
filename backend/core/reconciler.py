@@ -178,7 +178,12 @@ class ExchangeReconciler(Reconciler):
                         await self._notifier.send(f"🚨 [對帳失敗熔斷] {msg}，已自動暫停開新倉。")
                     return warnings
 
-            # 1. Sync real open positions from Alpaca (if active)
+            # 1. Backfill any historically closed positions missing CLOSE trades + sync Alpaca
+            try:
+                await self._db.backfill_missing_close_trades()
+            except Exception as exc:
+                logger.warning("Close trade backfill skipped", extra={"error": str(exc)})
+
             if isinstance(self._broker, AlpacaBroker):
                 try:
                     alpaca_positions = await self._broker.fetch_open_positions_detail()
@@ -187,17 +192,21 @@ class ExchangeReconciler(Reconciler):
                     )
                     imported_all.extend(imp_cex)
                     closed_all.extend(cls_cex)
+                    alpaca_sells = await self._broker.fetch_recent_closed_sell_trades(limit=20)
+                    for sell_trade in alpaca_sells:
+                        await self._db.save_trade(sell_trade)
                 except Exception as exc:
                     logger.warning("Alpaca position sync failed", extra={"error": str(exc)})
 
-            # 2. Sync real Kalshi cash + open positions (protecting resting orders)
+            # 2. Sync real Kalshi cash + open positions + sell fills (protecting resting orders)
             if has_kalshi and self._kalshi is not None:
                 try:
                     kalshi_cash = await self._kalshi.fetch_balance_usd()
                     total_free_cash += kalshi_cash
-                    kalshi_positions, resting_tickers = await asyncio.gather(
+                    kalshi_positions, resting_tickers, kalshi_sells = await asyncio.gather(
                         self._kalshi.fetch_open_positions_detail(),
                         self._kalshi.fetch_resting_order_tickers(),
+                        self._kalshi.fetch_recent_sell_fills(limit=20),
                     )
                     imp_pm, cls_pm = await self._sync_external_positions(
                         kalshi_positions,
@@ -206,6 +215,8 @@ class ExchangeReconciler(Reconciler):
                     )
                     imported_all.extend(imp_pm)
                     closed_all.extend(cls_pm)
+                    for sell_trade in kalshi_sells:
+                        await self._db.save_trade(sell_trade)
                 except Exception as exc:
                     cash_sync_ok = False
                     logger.warning("Kalshi balance/position sync failed", extra={"error": str(exc)})

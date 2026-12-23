@@ -421,11 +421,74 @@ class Database:
     async def list_trades(self, limit: int) -> list[TradeRecord]:
         conn = self._require_conn()
         cursor = await conn.execute(
-            "SELECT * FROM trades ORDER BY seq DESC LIMIT ?",
+            "SELECT * FROM trades ORDER BY executed_at DESC, seq DESC LIMIT ?",
             (limit,),
         )
         rows = await cursor.fetchall()
         return [self._row_to_trade(r) for r in rows]
+
+    async def backfill_missing_close_trades(self) -> int:
+        """Create idempotent CLOSE trade records for any closed positions missing one."""
+        conn = self._require_conn()
+        cursor = await conn.execute(
+            """
+            SELECT * FROM positions p
+            WHERE p.status = 'closed'
+              AND NOT EXISTS (
+                  SELECT 1 FROM trades t WHERE t.position_id = p.id AND t.action = 'CLOSE'
+              )
+            ORDER BY p.closed_at ASC
+            """
+        )
+        rows = await cursor.fetchall()
+        inserted = 0
+        for r in rows:
+            pos = self._row_to_position(r)
+            trade = TradeRecord(
+                id=f"trd_close_{pos.id}",
+                client_order_id=pos.client_order_id,
+                position_id=pos.id,
+                market=pos.market,
+                symbol=pos.symbol,
+                title=pos.title,
+                side=pos.side,
+                action="CLOSE",
+                price=pos.current_price,
+                size_usd=pos.size_usd,
+                pnl_usd=pos.pnl_usd,
+                pnl_pct=pos.pnl_pct,
+                reason="外部交易所平倉同步",
+                executed_at=pos.closed_at or utc_now_iso(),
+            )
+            cur = await conn.execute(
+                """
+                INSERT OR IGNORE INTO trades (
+                    id, client_order_id, position_id, market, symbol, title, side, action,
+                    price, size_usd, pnl_usd, pnl_pct, reason, executed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    trade.id,
+                    trade.client_order_id,
+                    trade.position_id,
+                    trade.market.value,
+                    trade.symbol,
+                    trade.title,
+                    trade.side.value,
+                    trade.action,
+                    trade.price,
+                    trade.size_usd,
+                    trade.pnl_usd,
+                    trade.pnl_pct,
+                    trade.reason,
+                    trade.executed_at,
+                ),
+            )
+            if cur.rowcount > 0:
+                inserted += 1
+        if inserted > 0:
+            await conn.commit()
+        return inserted
 
     async def save_agent_run(
         self,

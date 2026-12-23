@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
 
 KalshiSigningKey = rsa.RSAPrivateKey | ed25519.Ed25519PrivateKey
 
-from adapters.models import MarketType, PolymarketQuote, TradeSide, utc_now_iso
+from adapters.models import MarketType, PolymarketQuote, TradeRecord, TradeSide, utc_now_iso
 from adapters.polymarket_plugin import (
     GOOGLE_NEWS_RSS_BASE,
     PolymarketMarketSnapshot,
@@ -399,6 +399,62 @@ class KalshiPlugin:
         except Exception as exc:
             logger.debug("Kalshi resting orders lookup skipped", extra={"error": str(exc)})
             return set()
+
+    async def fetch_recent_sell_fills(self, limit: int = 20) -> list[TradeRecord]:
+        """Fetch recent Kalshi sell fills as idempotent CLOSE TradeRecords."""
+        if not self.can_trade:
+            return []
+        path = f"{KALSHI_API_PREFIX}/portfolio/fills"
+        headers = self._auth_headers("GET", path)
+        try:
+            resp = await self._client.get(path, headers=headers, params={"limit": str(limit)})
+            if resp.status_code != 200:
+                return []
+            fills = resp.json().get("fills") or []
+            result: list[TradeRecord] = []
+            for item in fills:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("action") or "").lower() != "sell":
+                    continue
+                fill_id = str(item.get("trade_id") or item.get("fill_id") or item.get("order_id") or "").strip()
+                ticker = str(item.get("ticker") or "").strip()
+                if not fill_id or not ticker:
+                    continue
+                side_str = str(item.get("side") or "yes").lower()
+                side = TradeSide.YES if side_str == "yes" else TradeSide.NO
+                count = float(item.get("count") or 0.0)
+                price = _parse_dollar_field(
+                    item,
+                    "yes_price_dollars" if side == TradeSide.YES else "no_price_dollars",
+                    "yes_price" if side == TradeSide.YES else "no_price",
+                )
+                if count <= 0 or price is None or price <= 0:
+                    continue
+                size_usd = round(count * price, 2)
+                created_at = str(item.get("created_time") or utc_now_iso())
+                result.append(
+                    TradeRecord(
+                        id=f"trd_kalshi_{fill_id}",
+                        client_order_id=str(item.get("order_id") or f"kalshi_{fill_id[:12]}"),
+                        position_id=f"ext_kalshi_{fill_id[:12]}",
+                        market=MarketType.POLYMARKET,
+                        symbol=f"PM-{ticker}",
+                        title=f"Kalshi 外部平倉 {ticker} ({side.value} x{count:g})",
+                        side=side,
+                        action="CLOSE",
+                        price=round(price, 4),
+                        size_usd=size_usd,
+                        pnl_usd=None,
+                        pnl_pct=None,
+                        reason="Kalshi 交易所平倉成交同步",
+                        executed_at=created_at,
+                    )
+                )
+            return result
+        except Exception as exc:
+            logger.debug("Kalshi fills lookup skipped", extra={"error": str(exc)})
+            return []
 
     async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
         """Fetch real open Kalshi binary contract positions for local SQLite sync."""

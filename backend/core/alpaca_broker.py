@@ -297,6 +297,54 @@ class AlpacaBroker(PaperBroker):
             )
         return result
 
+    async def fetch_recent_closed_sell_trades(self, limit: int = 20) -> list[TradeRecord]:
+        """Fetch recent filled Alpaca sell orders as idempotent CLOSE TradeRecords."""
+        resp = await self._client.get(
+            "/orders",
+            params={"status": "closed", "limit": str(limit), "direction": "desc"},
+        )
+        if resp.status_code != 200:
+            return []
+        result: list[TradeRecord] = []
+        for item in resp.json():
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("status") or "").lower() != "filled":
+                continue
+            if str(item.get("side") or "").lower() != "sell":
+                continue
+            order_id = str(item.get("id") or "").strip()
+            raw_sym = str(item.get("symbol") or "").upper()
+            base = raw_sym.removesuffix("USD").removesuffix("USDT").replace("/", "")
+            if not order_id or not base:
+                continue
+            fill_price = float(item.get("filled_avg_price") or 0.0)
+            fill_qty = float(item.get("filled_qty") or 0.0)
+            if fill_price <= 0 or fill_qty <= 0:
+                continue
+            unified_sym = f"{base}/USDT"
+            size_usd = round(fill_price * fill_qty, 2)
+            filled_at = str(item.get("filled_at") or item.get("updated_at") or utc_now_iso())
+            result.append(
+                TradeRecord(
+                    id=f"trd_alpaca_{order_id}",
+                    client_order_id=str(item.get("client_order_id") or f"alpaca_{order_id[:12]}"),
+                    position_id=f"ext_alpaca_{order_id[:12]}",
+                    market=MarketType.CEX,
+                    symbol=unified_sym,
+                    title=f"Alpaca 外部賣出平倉 {unified_sym} ({fill_qty:.4f} {base})",
+                    side=TradeSide.SELL,
+                    action="CLOSE",
+                    price=round(fill_price, 4),
+                    size_usd=size_usd,
+                    pnl_usd=None,
+                    pnl_pct=None,
+                    reason="Alpaca 交易所賣出平倉同步",
+                    executed_at=filled_at,
+                )
+            )
+        return result
+
     async def fetch_exchange_state(self, symbols: list[str]) -> ExchangeSnapshot:
         """Fetch real Alpaca cash, crypto positions, and open orders for reconciliation."""
         acct_resp = await self._client.get("/account")
