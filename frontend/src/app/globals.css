@@ -13,13 +13,18 @@
 body {
   background-color: var(--bg-canvas);
   color: #f4f4f5;
-  font-family: var(--font-plex-sans), -apple-system, BlinkMacSystemFont, "Segoe UI",
-    "Noto Sans TC", sans-serif;
+  font-family: var(--font-plex-sans), var(--font-noto-tc), -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.font-sans {
+  font-family: var(--font-plex-sans), var(--font-noto-tc), -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 .font-mono {
-  font-family: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
-    Consolas, monospace;
+  font-family: var(--font-plex-mono), var(--font-noto-tc), ui-monospace,
+    SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {

@@ -126,10 +126,10 @@ export function ModeBanner() {
           <button
             type="button"
             onClick={() => void toggleKillSwitch()}
-            className={`flex min-h-9 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold transition ${
+            className={`flex min-h-9 items-center gap-1.5 rounded px-3.5 py-1.5 text-xs font-semibold transition ${
               paused
                 ? "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
-                : "border border-zinc-700 bg-[#111113] text-zinc-300 hover:border-rose-500/60 hover:text-rose-400"
+                : "bg-rose-600 text-white hover:bg-rose-500 active:scale-[0.98]"
             }`}
           >
             {paused ? (

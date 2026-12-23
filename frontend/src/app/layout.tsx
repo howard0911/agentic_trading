@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Noto_Sans_TC } from "next/font/google";
 import "./globals.css";
 import "@xyflow/react/dist/style.css";
 
@@ -17,6 +17,13 @@ const plexMono = IBM_Plex_Mono({
   display: "swap",
 });
 
+const notoSansTc = Noto_Sans_TC({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-noto-tc",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "Agentic Trading Desk — 多市場自動交易桌",
   description:
@@ -31,7 +38,7 @@ export default function RootLayout({
   return (
     <html
       lang="zh-Hant"
-      className={`dark ${plexSans.variable} ${plexMono.variable}`}
+      className={`dark ${plexSans.variable} ${plexMono.variable} ${notoSansTc.variable}`}
     >
       <body className="min-h-screen antialiased selection:bg-zinc-700 selection:text-zinc-50">
         {children}
