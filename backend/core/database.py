@@ -148,6 +148,12 @@ class Database:
                 lesson_zh TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS runtime_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
         await self._ensure_column("account_state", "daily_llm_date", "TEXT")
@@ -178,6 +184,28 @@ class Database:
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
+
+    async def get_runtime_settings(self) -> dict[str, str]:
+        """Load persisted runtime control settings (paused, execution_mode, market switches)."""
+        conn = self._require_conn()
+        cursor = await conn.execute("SELECT key, value FROM runtime_settings")
+        rows = await cursor.fetchall()
+        return {str(row["key"]): str(row["value"]) for row in rows}
+
+    async def set_runtime_setting(self, key: str, value: str) -> None:
+        """Upsert a single runtime control setting so it survives backend restarts."""
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            INSERT INTO runtime_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (key, value, utc_now_iso()),
+        )
+        await conn.commit()
 
     def _require_conn(self) -> aiosqlite.Connection:
         if self._conn is None:

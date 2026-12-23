@@ -1,7 +1,7 @@
 <h1 align="center">Agentic Trading Desk</h1>
 
 <p align="center">
-  <strong>24/7 雙市場（加密貨幣 CEX + Kalshi / Polymarket 預測市場）Multi-Agent 自動交易桌、雙向即時對帳與確定性風控系統</strong>
+  <strong>24/7 多市場（加密貨幣 CEX + 美股／反向 ETF + Kalshi / Polymarket 預測市場）Multi-Agent 自動交易桌、二項樹數學定價、交易所原生硬停損與雙向即時對帳系統</strong>
 </p>
 
 <p align="center">
@@ -19,9 +19,9 @@
 
 **Agentic Trading Desk** 的目標，是打造一套**新手看得懂、同時具備 24/7 實盤安全底線**的雙市場自動化交易系統：
 
-1. **雙市場美國合規同台運作**：**加密貨幣（Binance.US 公開行情 + Alpaca Paper/Live 或 CCXT）**與**預測市場（一行切換 `PREDICTION_PROVIDER=kalshi|polymarket`：美國 CFTC 合規 Kalshi Demo/Live V2 真下單，或 Polymarket 唯讀行情）**，共享同一套帳戶淨值、帳本與風控。
-2. **把 AI 思考過程演給你看**：以低雜訊的「機構碳黑終端」介面，即時呈現「免費濾網 → 5 大維度分析師 → 多空 1 輪辯論 → 決策主腦 → 純程式風控 → 執行閘門 → 盤後覆盤官」每一步。
-3. **確定性安全底線與雙向對帳**：LLM 只負責產出結構化提案 JSON，**永遠無權直接下單或繞過停損**；實盤開關鎖死在後端 `.env`，網頁端提供**雙市場獨立開關（CEX / 預測市場）**、**一鍵同步**、人工核准工單與醒目紅色緊急煞車（Kill Switch）。
+1. **多市場美國合規同台運作**：支援**加密貨幣（Binance.US 批次公開行情，8 幣種）**、**美股與反向 ETF（`SPY, QQQ, NVDA, TSLA, COIN, MSTR, BITI, SH, SQQQ`，免費 Alpaca IEX 行情 + Alpaca Paper/Live 真實 API 撮合）**，以及**預測市場（一行切換 `PREDICTION_PROVIDER=kalshi|polymarket`：美國 CFTC 合規 Kalshi Demo/Live V2 真下單或 Polymarket 唯讀）**，共享同一套帳戶淨值、帳本與風控。
+2. **把 AI 與量化定價思考過程演給你看**：以低雜訊「機構碳黑終端」介面，即時呈現「免費濾網 → 5 大維度分析師 / `$0` 二項樹+Black-Scholes 數學定價 → 多空 1 輪辯論 → 決策主腦 → 純程式風控 → 執行閘門 → 盤後覆盤官」每一步。
+3. **確定性安全底線、原生硬停損與重啟持久化**：LLM 只負責產出結構化提案 JSON，**永遠無權直接下單或繞過停損**；美股／反向 ETF 開倉自動掛上 Alpaca 交易所原生 GTC Bracket 停損停利單；網頁端開關（Kill Switch、工單/自動模式、CEX/預測市場開關）全面持久化至 SQLite，重啟後端不遺失。
 
 ---
 
@@ -31,7 +31,11 @@
   - **8 節點動態決策流水線（React Flow）**：執行中節點底部顯示即時掃描光條與流動連線動畫，點擊任一節點即可查看白話推理、信心度與花費。
   - **雙市場獨立開關與一鍵同步**：頂部指令列可隨時獨立開關 **CEX** 與 **預測市場** 自動交易，並可點「同步」立即與交易所對帳。
   - **持倉安全帶（Framer Motion）**：極細 4px 停損／停利進度軌與即時滑動游標，支援 CEX 幣價與 Kalshi / Polymarket 二元合約（`$0.01–$0.99`、YES/NO 標籤、到期倒數）。
-  - **雙市場緊湊報價表與交易日誌**：同步監控 8 個主流 CEX 幣種（`BTC, ETH, SOL, DOGE, AVAX, LINK, XRP, AAVE`）與 6 個活躍預測市場（優先挑選有真實買賣盤事件），每列支援一鍵「分析 →」。
+  - **多市場緊湊報價表與交易日誌**：透過批次 API（Binance.US 請求量減少 87.5%）同步監控 8 個主流加密幣種、9 檔美股／反向 ETF（`SPY, QQQ, NVDA, TSLA, COIN, MSTR, BITI, SH, SQQQ`）與 6 個活躍預測市場，每列支援一鍵「分析 →」。
+- **勝率強化與量化定價引擎**
+  - **純 Python 二項樹 + Black-Scholes 數學定價（`$0` LLM）**：遇到加密貨幣價格門檻類預測市場時，先以 100 步 CRR 二項樹與 Black-Scholes 算出精準公允勝率與 Edge，無需花費 LLM 額度。
+  - **多空移動停損 & 交易所原生硬停損**：浮盈 `+1.5%` 鎖保本、`+3.0%` 啟動 1.5% 移動停損；搭配 4h 空頭過濾、30 分鐘停損冷卻、ATR 防插針停損、最多 5 筆持倉上限，以及美股／反向 ETF 原生 Alpaca GTC Bracket 單（電腦斷線或關機依然有效）。
+  - **全域 Testnet 一鍵清倉歸零**：清除歷史時勾選重置帳戶，會自動取消所有掛單、平倉多空加密貨幣／美股／盤後反向 ETF 與 Kalshi Demo 持倉，並將損益歸零重測策略。
 - **CEX 5 大免費情報 + 擇優掃描 + 盤後覆盤官（Reflector）**
   - **擇優掃描（Top Mover）**：自動跳過已持倉與剛分析幣種，直接鎖定當下動能最活躍的幣進場分析。
   - **5 大免費加密情報（`$0`）**：結合 **15m/1h/4h 多時間框架**、**4h 支撐壓力與 ATR(14)%**、**前 10 檔盤口價差與買賣失衡**、**BTC 大盤連動**、**恐懼貪婪指數**與 **幣種即時新聞**。
@@ -63,28 +67,35 @@
 
 ```text
 small_auto_trade/
+├── .github/workflows/ci.yml      # GitHub Actions CI（後端 13 項回歸測試 + 前端型別檢查）
 ├── diagrams/                     # 架構圖與資料流圖 (.mmd / .svg / .png / .excalidraw)
 ├── roadmap.md                    # 完整分階段實作路線圖
 ├── backend/                      # Python 3.11+ / FastAPI / SQLite / WebSocket
 │   ├── adapters/
 │   │   ├── models.py             # 統一 Pydantic 資料模型
-│   │   ├── cex_plugin.py         # Binance.US 5 大免費情報（15m/1h/4h、盤口、ATR、BTC、恐懼指數、新聞）
+│   │   ├── cex_plugin.py         # Binance.US 批次報價 + 5 大免費情報（15m/1h/4h、盤口、ATR、BTC、恐懼指數、新聞）
+│   │   ├── alpaca_stock_plugin.py# 免費 Alpaca IEX 美股／反向 ETF 即時報價、快照與開盤時段偵測
 │   │   ├── kalshi_plugin.py      # 美國 CFTC 合規 Kalshi Demo/Live V2 下單（Ed25519 / RSA-PSS）
 │   │   └── polymarket_plugin.py  # Polymarket Gamma/CLOB 免費公開賠率 + Google News RSS
 │   ├── agents/
-│   │   ├── trigger.py            # 免費 Python 雙市場異動濾網
+│   │   ├── trigger.py            # 免費 Python 多市場異動濾網與 4h 趨勢閘門
+│   │   ├── binary_pricer.py      # $0 純 Python CRR 二項樹 + Black-Scholes 二元定價器
 │   │   ├── llm_client.py         # Groq 多模型 429 輪替池 → Gemini 備援
-│   │   └── orchestrator.py       # 擇優掃描雙市場管線 + 盤後覆盤官 Reflector
+│   │   ├── cex_pipeline.py       # 加密貨幣 + 美股／反向 ETF 分析、辯論、CIO 與風控管線
+│   │   ├── pm_pipeline.py        # 預測市場量化定價快車道 + Superforecasting LLM 管線
+│   │   ├── reflector.py          # 盤後覆盤官（Reflector Agent，寫入 SQLite trade_lessons）
+│   │   └── orchestrator.py       # 輕量排程器、批次報價迴圈與狀態協調器
 │   ├── core/
-│   │   ├── risk_manager.py       # 純 Python 確定性風控與熔斷器
-│   │   ├── paper_broker.py       # 模擬盤帳本、工單審核、Kalshi 成交狀態辨識與自動平倉
-│   │   ├── alpaca_broker.py      # 美國合規 Alpaca Paper（免費 $100k 假錢真下單）/ Live 引擎
+│   │   ├── risk_manager.py       # 純 Python 確定性風控、持倉上限與熔斷器
+│   │   ├── paper_broker.py       # 模擬盤帳本、工單審核、多空移動停損與自動平倉
+│   │   ├── alpaca_broker.py      # Alpaca Paper/Live 引擎（含美股 GTC Bracket 硬停損與全域 Testnet 重置）
 │   │   ├── live_broker.py        # CCXT Testnet/Live 實盤引擎（含交易所原生硬停損）
-│   │   ├── reconciler.py         # 開機 + 每 20 秒持續雙向對帳模組（含 Kalshi 掛單保護）
+│   │   ├── reconciler.py         # 開機 + 每 20 秒持續雙向對帳、防重複持倉去重與 Kalshi 掛單保護
 │   │   ├── auth.py               # HMAC-SHA256 儀表板登入驗證
-│   │   ├── database.py           # 非同步 SQLite (WAL) 持久化與復盤記憶
+│   │   ├── database.py           # 非同步 SQLite (WAL) 持久化、runtime_settings 與復盤記憶
 │   │   ├── event_bus.py          # WebSocket 事件廣播匯流排
 │   │   └── notifier.py           # Telegram 告警推播與雙向遠端指令
+│   ├── tests/test_phase4_safety.py # 13 項核心安全與回歸測試
 │   ├── scripts/soak_check.py     # 長時掛機健康檢查腳本
 │   └── server.py                 # FastAPI REST + WebSocket 伺服器
 └── frontend/                     # Next.js 15 / Tailwind / Zustand / React Flow / Framer Motion

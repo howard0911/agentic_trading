@@ -191,8 +191,27 @@ else:
     )
 
 
+async def _restore_runtime_settings() -> None:
+    """Restore persisted runtime toggles (paused, execution_mode, market switches) from SQLite."""
+    saved = await db.get_runtime_settings()
+    if "paused" in saved:
+        runner.paused = saved["paused"].lower() == "true"
+    if "execution_mode" in saved:
+        try:
+            runner.execution_mode = ExecutionMode(saved["execution_mode"])
+        except ValueError:
+            pass
+    if "cex_trading_enabled" in saved and hasattr(runner, "cex_trading_enabled"):
+        runner.cex_trading_enabled = saved["cex_trading_enabled"].lower() == "true"  # type: ignore[attr-defined]
+    if "pm_trading_enabled" in saved and hasattr(runner, "pm_trading_enabled"):
+        runner.pm_trading_enabled = (
+            saved["pm_trading_enabled"].lower() == "true" and settings.polymarket_enabled
+        )  # type: ignore[attr-defined]
+
+
 async def _set_kill_switch_state(paused: bool, source: str) -> None:
     runner.paused = paused
+    await db.set_runtime_setting("paused", "true" if paused else "false")
     msg = (
         f"Kill Switch 已由 {source} 啟動：引擎已暫停掃描與下單。"
         if paused
@@ -298,6 +317,7 @@ async def _periodic_reconcile_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await db.connect(settings.initial_balance)
+    await _restore_runtime_settings()
     await reconciler.reconcile(is_startup=True)
     runner.start()
     reconcile_task = asyncio.create_task(_periodic_reconcile_loop(), name="periodic-reconcile")
@@ -481,6 +501,8 @@ async def set_market_toggles(body: MarketToggleRequest) -> dict[str, object]:
 
     cex_on = bool(getattr(runner, "cex_trading_enabled", body.cex_enabled))
     pm_on = bool(getattr(runner, "pm_trading_enabled", body.pm_enabled))
+    await db.set_runtime_setting("cex_trading_enabled", "true" if cex_on else "false")
+    await db.set_runtime_setting("pm_trading_enabled", "true" if pm_on else "false")
     cex_text = "開啟" if cex_on else "關閉"
     pm_text = "開啟" if pm_on else "關閉"
     await bus.emit(
@@ -697,6 +719,7 @@ async def toggle_kill_switch(body: KillSwitchRequest) -> dict[str, object]:
 @app.post("/api/execution-mode", dependencies=[Depends(require_auth)])
 async def set_execution_mode(body: ExecutionModeRequest) -> dict[str, object]:
     runner.execution_mode = body.execution_mode
+    await db.set_runtime_setting("execution_mode", body.execution_mode.value)
     label = "工單人工核准模式" if body.execution_mode == ExecutionMode.TICKET else "自動模擬盤模式"
     await bus.emit(
         FeedEvent(

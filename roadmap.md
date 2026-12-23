@@ -136,6 +136,11 @@ small_auto_trade/
   - [x] 實作 `core/reconciler.py`：**開機 + 每 20 秒背景雙向持續對帳 + 手動一鍵同步（`POST /api/reconcile`）**，完整同步 Alpaca + Kalshi 合併現金、外部開倉與外部平倉（自動寫入成交紀錄、即時推送 WebSocket、觸發盤後覆盤並保護 Kalshi 排隊掛單），異常時送出 Telegram 告警並自動啟動 Kill Switch。
   - [x] 補上儀表板安全保護：FastAPI（`core/auth.py` HMAC-SHA256 Bearer Token + WS `4401`）與 Next.js（`LoginGate.tsx`）登入驗證，搭配 `Caddyfile` 自動 HTTPS 反向代理。
   - [x] 撰寫 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.yml`（`restart: unless-stopped`）與 `backend/scripts/backup_sqlite.py`（SQLite 線上熱備份）及自動化安全測試 `backend/tests/test_phase4_safety.py`。
+  - [x] **勝率升級、多市場擴充與工程體檢強化（Phase 4.5）**：
+    - 接入免費 Alpaca IEX 美股與反向 ETF（`SPY, QQQ, NVDA, TSLA, COIN, MSTR, BITI, SH, SQQQ`），自動偵測帳戶做空權限並為美股／ETF 掛上 **Alpaca 原生 GTC Bracket 硬停損停利單**（平倉前自動清理子單）。
+    - 新增 `$0` 純 Python **CRR 二項樹 + Black-Scholes 數學定價器**（`agents/binary_pricer.py`）直連加密價格類預測市場。
+    - 強化勝率防呆：最多 5 筆開倉上限、4h 空頭濾網、30 分鐘停損冷卻、ATR 防插針停損、多空移動停損（`+1.5%` 保本 / `+3.0%` 追蹤）、對帳防重複持倉去重，以及全域 Testnet 一鍵清倉歸零（含盤後限價單與 Kalshi Demo）。
+    - 架構重構與工程底座：`orchestrator.py` 拆分為 `cex_pipeline.py`、`pm_pipeline.py`、`reflector.py`；Binance.US 報價改為批次 `fetch_tickers`（請求量減 87.5%）；執行期開關持久化至 SQLite `runtime_settings`；補齊 13 項自動化回歸測試並建立 `.github/workflows/ci.yml`。
   - [ ] 執行 **階梯式實盤上線（Gradual Rollout，營運階段）**：
     1. **Testnet 全自動跑滿 7 天**（驗證真實 API 下單、原生停損單與重啟對帳零失誤）。
     2. **CEX 微額實盤（先開 Ticket Mode 人工核准跑 3 天 → 切 Auto Mode 24/7 全自動跑 14 天）**，API Key 嚴禁提現並綁定 VPS IP 白名單。
@@ -147,4 +152,4 @@ small_auto_trade/
 
 ## 四、目前狀態與下一步
 
-Phase 0 ～ Phase 4 全部程式碼、雙市場合規測試網（Alpaca Paper + Kalshi Demo V2）、雙向 20 秒自動對帳、5 大免費 CEX 情報、盤後覆盤官、Groq 多模型免費輪替與機構碳黑前端均已完成並通過測試。下一步進入營運驗證階段：使用 Testnet 連續穩定運行觀察勝率與風控表現，再視需求部署至 24/7 Docker VPS。
+Phase 0 ～ Phase 4.5 全部程式碼、多市場合規測試網（Alpaca Paper 加密/美股/反向 ETF + Kalshi Demo V2）、二項樹+BS 數學定價、Alpaca 原生 GTC Bracket 硬停損、雙向 20 秒對帳、模組化管線、設定持久化、13 項自動化回歸測試與 GitHub Actions CI 均已完成並全數通過。下一步進入營運驗證階段：使用 Testnet 連續穩定運行觀察勝率與風控表現，再視需求部署至 24/7 Docker VPS。

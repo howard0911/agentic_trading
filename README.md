@@ -1,7 +1,7 @@
 <h1 align="center">Agentic Trading Desk</h1>
 
 <p align="center">
-  <strong>A 24/7 Dual-Market (Crypto CEX + Kalshi / Polymarket) Multi-Agent Trading Desk with Institutional Carbon UI, Two-Way Exchange Sync &amp; Deterministic Risk Guardrails</strong>
+  <strong>A 24/7 Multi-Market (Crypto CEX + US Stocks/Inverse ETFs + Kalshi / Polymarket) Multi-Agent Trading Desk with Institutional Carbon UI, Binomial/BS Quant Pricing, Native Bracket Stop-Loss &amp; Two-Way Sync</strong>
 </p>
 
 <p align="center">
@@ -19,9 +19,9 @@ Most automated trading bots are opaque black boxes that dump raw terminal logs�
 
 **Agentic Trading Desk** is a **transparent, beginner-friendly, 24/7 dual-market multi-agent trading system** built with production safety guardrails from day one:
 
-1. **Unified Dual-Market Architecture**: Supports both **Crypto Spot Exchanges (CEX: Binance.US public data + Alpaca Paper/Live or CCXT)** and **Prediction Markets (one-line switch `PREDICTION_PROVIDER=kalshi|polymarket`: US CFTC-regulated Kalshi Demo/Live V2 or Polymarket read-only)** sharing one ledger, equity curve, and risk engine.
-2. **Real-Time Animated Decision Transparency**: Visualizes every internal step (`Free Filter → 5-Layer CEX / Superforecasting Analyst → 1-Round Bull/Bear Debate → Chief PM → Deterministic Risk Check → Execution Gate → Post-Trade Reflector`) in an institutional carbon terminal dashboard.
-3. **Deterministic Safety & Two-Way Sync**: LLMs only output Pydantic-validated proposals and **never** have direct order execution authority. `TRADING_MODE` (`paper | testnet | live`) is locked server-side in `.env`, while the web UI provides independent **CEX / Prediction Market toggles**, one-click **Sync**, human-in-the-loop **Execution Tickets**, and a high-contrast red **Kill Switch**.
+1. **Unified Multi-Market Architecture**: Supports **Crypto Spot (8 pairs via Binance.US batch feed)**, **US Stocks & Inverse ETFs (`SPY, QQQ, NVDA, TSLA, COIN, MSTR, BITI, SH, SQQQ` via free Alpaca IEX + Alpaca Paper/Live)**, and **Prediction Markets (`PREDICTION_PROVIDER=kalshi|polymarket`: US CFTC-regulated Kalshi Demo/Live V2 or Polymarket read-only)** sharing one ledger, equity curve, and risk engine.
+2. **Real-Time Animated Decision Transparency**: Visualizes every internal step (`Free Filter → 5-Layer CEX / $0 Binomial+BS Quant or Superforecasting Analyst → 1-Round Bull/Bear Debate → Chief PM → Deterministic Risk Check → Execution Gate → Post-Trade Reflector`) in an institutional carbon terminal dashboard.
+3. **Deterministic Safety, Native Bracket SL & Persistent Controls**: LLMs only output Pydantic-validated proposals and **never** have direct order execution authority. US stock/ETF entries attach native Alpaca GTC Bracket Stop-Loss/Take-Profit orders, runtime switches (`Kill Switch`, `Execution Mode`, `CEX`/`Prediction` toggles) persist in SQLite across restarts, and `TRADING_MODE` (`paper | testnet | live`) stays locked server-side in `.env`.
 
 ---
 
@@ -31,7 +31,11 @@ Most automated trading bots are opaque black boxes that dump raw terminal logs�
   - **Animated 8-Node Decision Pipeline (React Flow)**: Live scanning bars and flowing edges highlight each active agent node in real time; click any node to inspect its reasoning, confidence, and cost.
   - **Runtime Market Toggles & One-Click Sync**: Toggle **CEX** and **Prediction Market** automated trading independently from the header, or click **Sync** to reconcile balances/positions immediately.
   - **Position Seatbelt Cards (Framer Motion)**: Live Stop-Loss / Take-Profit rails supporting both CEX spot positions and Kalshi / Polymarket binary contracts (`$0.01–$0.99`, YES/NO badges, expiry countdown).
-  - **Dual-Market Watchlist, Activity Tape & Trade Ledger**: Live quotes for 8 CEX pairs (`BTC, ETH, SOL, DOGE, AVAX, LINK, XRP, AAVE`) + 6 active prediction events (prioritizing live orderbooks), each with one-click **Analyze** triggers.
+  - **Multi-Market Watchlist, Activity Tape & Trade Ledger**: Live batch-polled quotes for 8 Crypto pairs (`BTC, ETH, SOL, DOGE, AVAX, LINK, XRP, AAVE`), 9 US Stocks/Inverse ETFs (`SPY, QQQ, NVDA, TSLA, COIN, MSTR, BITI, SH, SQQQ`), and 6 active prediction events (prioritizing live orderbooks), each with one-click **Analyze** triggers.
+- **Win-Rate Quant & Risk Guardrails**
+  - **Pure-Python Binomial Tree + Black-Scholes Binary Pricer (`$0` LLM)**: Automatically prices crypto price-threshold prediction markets using realized volatility and 100-step CRR binomial trees before invoking any LLM.
+  - **Trailing Stop & Anti-Wick Protection**: Long/short trailing stop (`+1.5%` breakeven lock, `+3.0%` 1.5% trail), 4h `DOWNTREND` gate, 30-minute stop-loss cooldown, ATR anti-wick stop-loss, `MAX_OPEN_POSITIONS=5` cap, and native Alpaca GTC Bracket orders for US stocks/ETFs.
+  - **Universal Testnet Reset**: One-click Testnet liquidation cancels all open orders, closes crypto/stock/inverse-ETF (including after-hours limit orders) and Kalshi Demo positions, and resets PnL cleanly to `$0.00`.
 - **5-Layer Free CEX Intelligence + Post-Trade Reflector Agent**
   - Top-Mover active scanning automatically targets the most active non-held coin instead of blind rotation.
   - Free CEX snapshot combines **15m/1h/4h trends**, **4h support/resistance & ATR(14)%**, **Top-10 orderbook spread & bid/ask imbalance**, **BTC macro regime**, **Crypto Fear & Greed Index**, and **live coin Google News RSS**.
@@ -63,28 +67,35 @@ Inspired by four open-source patterns: **isolated market tool plugins** (`solana
 
 ```text
 small_auto_trade/
+├── .github/workflows/ci.yml      # Automated CI (13 backend unit tests + frontend typecheck)
 ├── diagrams/                     # Architecture & dataflow diagrams (.mmd / .svg / .png / .excalidraw)
 ├── roadmap.md                    # Detailed phased implementation roadmap
 ├── backend/                      # Python 3.11+ / FastAPI / SQLite / WebSocket
 │   ├── adapters/
 │   │   ├── models.py             # Unified Pydantic domain models
-│   │   ├── cex_plugin.py         # Binance.US 5-layer intel (15m/1h/4h, orderbook, ATR, BTC, F&G, news)
+│   │   ├── cex_plugin.py         # Binance.US batch tickers + 5-layer intel (15m/1h/4h, orderbook, ATR, BTC, F&G, news)
+│   │   ├── alpaca_stock_plugin.py# Free Alpaca IEX US stock/inverse-ETF quotes, snapshots & market clock
 │   │   ├── kalshi_plugin.py      # US CFTC-regulated Kalshi Demo/Live V2 orders (Ed25519 / RSA-PSS)
 │   │   └── polymarket_plugin.py  # Polymarket Gamma/CLOB public odds + Google News RSS
 │   ├── agents/
-│   │   ├── trigger.py            # Free pure-Python dual-market trigger filters
+│   │   ├── trigger.py            # Free pure-Python multi-market trigger filters & 4h trend gate
+│   │   ├── binary_pricer.py      # $0 pure-Python CRR Binomial Tree + Black-Scholes binary option pricer
 │   │   ├── llm_client.py         # Groq multi-model 429-rotation pool → Gemini fallback
-│   │   └── orchestrator.py       # Top-mover dual-market pipeline + Post-Trade Reflector Agent
+│   │   ├── cex_pipeline.py       # Crypto & US-Stock/Inverse-ETF analysis, debate, CIO & risk pipeline
+│   │   ├── pm_pipeline.py        # Prediction Market quant fast-path & Superforecasting LLM pipeline
+│   │   ├── reflector.py          # Post-Trade Reflector Agent (SQLite trade_lessons)
+│   │   └── orchestrator.py       # Lightweight scheduler, batch price loop & pipeline coordinator
 │   ├── core/
-│   │   ├── risk_manager.py       # Pure-Python deterministic risk engine & circuit breakers
-│   │   ├── paper_broker.py       # Paper ledger, ticket approval, Kalshi fill tracking & auto TP/SL
-│   │   ├── alpaca_broker.py      # US-compliant Alpaca Paper ($100k fake money) / Live crypto broker
+│   │   ├── risk_manager.py       # Pure-Python deterministic risk engine, max-position cap & breakers
+│   │   ├── paper_broker.py       # Paper ledger, ticket approval, long/short trailing stop & auto TP/SL
+│   │   ├── alpaca_broker.py      # Alpaca Paper/Live broker with GTC Bracket SL/TP & universal Testnet reset
 │   │   ├── live_broker.py        # CCXT Testnet/Live broker with native exchange hard stop-loss
-│   │   ├── reconciler.py         # Startup + 20s continuous two-way exchange-vs-SQLite sync
+│   │   ├── reconciler.py         # Startup + 20s continuous two-way sync, auto-dedupe & Kalshi resting lock
 │   │   ├── auth.py               # HMAC-SHA256 dashboard authentication
-│   │   ├── database.py           # Async SQLite (WAL) persistence & reflective memory
+│   │   ├── database.py           # Async SQLite (WAL) persistence, runtime_settings & reflective memory
 │   │   ├── event_bus.py          # WebSocket fan-out event bus
 │   │   └── notifier.py           # Telegram alerts & two-way remote commands
+│   ├── tests/test_phase4_safety.py # 13 automated safety & regression tests
 │   ├── scripts/soak_check.py     # Long-running soak health check script
 │   └── server.py                 # FastAPI REST + WebSocket server
 └── frontend/                     # Next.js 15 / Tailwind / Zustand / React Flow / Framer Motion

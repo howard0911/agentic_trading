@@ -339,6 +339,386 @@ class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(vol, 0.25)
         self.assertLessEqual(vol, 2.50)
 
+    async def test_trailing_stop_long_and_short(self) -> None:
+        from adapters.models import OrderRequest, PositionStatus
+        from core.paper_broker import PaperBroker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "trailing.db")
+            await db.connect(10000.0)
+            bus = EventBus(db)
+            broker = PaperBroker(db, bus)
+
+            # Long: +1.5% locks breakeven, +3.5% ratchets trail, pullback closes in profit
+            long_pos = await broker.place_order(
+                OrderRequest(
+                    client_order_id="ord_trail_long",
+                    market=MarketType.CEX,
+                    symbol="BTC/USDT",
+                    title="BTC Long",
+                    side=TradeSide.BUY,
+                    entry_price=100.0,
+                    size_usd=1000.0,
+                    stop_loss=97.0,
+                    take_profit=110.0,
+                    reason="test",
+                )
+            )
+            step1 = await broker.mark_position_price(long_pos.id, 101.8)
+            self.assertAlmostEqual(step1.stop_loss, 100.2, places=3)
+            step2 = await broker.mark_position_price(long_pos.id, 104.0)
+            self.assertAlmostEqual(step2.stop_loss, 102.44, places=2)
+            closed_long = await broker.mark_position_price(long_pos.id, 102.0)
+            self.assertEqual(closed_long.status, PositionStatus.CLOSED)
+            self.assertGreater(closed_long.pnl_usd, 0.0)
+
+            # Short: -1.8% locks breakeven below entry, -4.0% ratchets trail down, bounce closes in profit
+            short_pos = await broker.place_order(
+                OrderRequest(
+                    client_order_id="ord_trail_short",
+                    market=MarketType.CEX,
+                    symbol="NVDA",
+                    title="NVDA Short",
+                    side=TradeSide.SELL,
+                    entry_price=100.0,
+                    size_usd=1000.0,
+                    stop_loss=103.0,
+                    take_profit=90.0,
+                    reason="test",
+                )
+            )
+            s_step1 = await broker.mark_position_price(short_pos.id, 98.0)
+            self.assertAlmostEqual(s_step1.stop_loss, 99.8, places=3)
+            s_step2 = await broker.mark_position_price(short_pos.id, 96.0)
+            self.assertAlmostEqual(s_step2.stop_loss, 97.44, places=2)
+            closed_short = await broker.mark_position_price(short_pos.id, 97.6)
+            self.assertEqual(closed_short.status, PositionStatus.CLOSED)
+            self.assertGreater(closed_short.pnl_usd, 0.0)
+
+            await db.close()
+
+    async def test_reconciler_dedupe_and_kalshi_resting_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "reconcile_dedupe.db")
+            await db.connect(100000.0)
+            bus = EventBus(db)
+            notifier = TelegramNotifier("", "")
+            ab = AlpacaBroker(db, bus, notifier, TradingMode.TESTNET, "pk", "ps", "")
+
+            # Seed duplicate BTC positions (one real order + one race-condition sync_ duplicate)
+            now = utc_now_iso()
+            await db.save_position(
+                Position(
+                    id="pos_real_btc",
+                    client_order_id="ord_real_btc",
+                    market=MarketType.CEX,
+                    symbol="BTC/USDT",
+                    title="BTC Real",
+                    side=TradeSide.BUY,
+                    entry_price=90000.0,
+                    current_price=90000.0,
+                    size_usd=1000.0,
+                    stop_loss=87300.0,
+                    take_profit=94500.0,
+                    pnl_usd=0.0,
+                    pnl_pct=0.0,
+                    status=PositionStatus.OPEN,
+                    opened_at=now,
+                    closed_at=None,
+                )
+            )
+            await db.save_position(
+                Position(
+                    id="pos_dup_btc",
+                    client_order_id="sync_btc_dup",
+                    market=MarketType.CEX,
+                    symbol="BTC/USDT",
+                    title="BTC Dup",
+                    side=TradeSide.BUY,
+                    entry_price=90000.0,
+                    current_price=90000.0,
+                    size_usd=1000.0,
+                    stop_loss=87300.0,
+                    take_profit=94500.0,
+                    pnl_usd=0.0,
+                    pnl_pct=0.0,
+                    status=PositionStatus.OPEN,
+                    opened_at=now,
+                    closed_at=None,
+                )
+            )
+            # Seed a Kalshi position whose order is still resting on Kalshi
+            await db.save_position(
+                Position(
+                    id="pos_kalshi_rest",
+                    client_order_id="ord_kalshi_rest",
+                    market=MarketType.POLYMARKET,
+                    symbol="PM-KXBTC-TEST",
+                    title="Kalshi Resting",
+                    side=TradeSide.YES,
+                    entry_price=0.50,
+                    current_price=0.50,
+                    size_usd=10.0,
+                    stop_loss=0.35,
+                    take_profit=0.75,
+                    pnl_usd=0.0,
+                    pnl_pct=0.0,
+                    status=PositionStatus.OPEN,
+                    opened_at=now,
+                    closed_at=None,
+                )
+            )
+
+            async def fake_fetch(_syms: list[str]) -> ExchangeSnapshot:
+                return ExchangeSnapshot(
+                    free_quote_usd=99000.0,
+                    asset_totals={"USD": 99000.0, "BTC": 0.0111},
+                    open_order_client_ids=[],
+                    open_order_symbols=[],
+                )
+
+            async def fake_pos_detail() -> list[ExternalPosition]:
+                return [
+                    ExternalPosition(
+                        market=MarketType.CEX,
+                        symbol="BTC/USDT",
+                        title="Alpaca BTC",
+                        side=TradeSide.BUY,
+                        entry_price=90000.0,
+                        current_price=91000.0,
+                        size_usd=1000.0,
+                        pnl_usd=11.11,
+                        pnl_pct=1.11,
+                        stop_loss=87300.0,
+                        take_profit=94500.0,
+                        expires_at=None,
+                    )
+                ]
+
+            async def fake_closed_sells(limit: int = 20) -> list[dict[str, object]]:
+                return []
+
+            ab.fetch_exchange_state = fake_fetch  # type: ignore[method-assign]
+            ab.fetch_open_positions_detail = fake_pos_detail  # type: ignore[method-assign]
+            ab.fetch_recent_closed_sell_trades = fake_closed_sells  # type: ignore[method-assign]
+
+            class FakeKalshi:
+                can_trade = True
+
+                async def fetch_balance_usd(self) -> float:
+                    return 90.0
+
+                async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
+                    return []
+
+                async def fetch_resting_order_tickers(self) -> set[str]:
+                    return {"PM-KXBTC-TEST"}
+
+                async def fetch_recent_sell_fills(self, limit: int = 20) -> list[dict[str, object]]:
+                    return []
+
+            async def fake_pause(_p: bool, _s: str) -> None:
+                return None
+
+            rec = ExchangeReconciler(
+                db, bus, ab, notifier, ["BTC/USDT"], fake_pause, kalshi=FakeKalshi()  # type: ignore[arg-type]
+            )
+            warnings = await rec.reconcile(is_startup=False)
+            self.assertEqual(warnings, [])
+
+            open_pos = await db.list_open_positions()
+            ids = {p.id for p in open_pos}
+            self.assertEqual(ids, {"pos_real_btc", "pos_kalshi_rest"})
+
+            await ab.close()
+            await db.close()
+
+    async def test_groq_429_model_rotation(self) -> None:
+        from unittest.mock import patch
+        import httpx
+        from pydantic import BaseModel
+        from agents.llm_client import GroqStructuredClient
+
+        class TinyReply(BaseModel):
+            verdict: str
+
+        client = GroqStructuredClient(
+            api_key="test-key",
+            model="model-a",
+            fallback_models=["model-b"],
+        )
+        called_models: list[str] = []
+
+        async def fake_post(_self: httpx.AsyncClient, url: str, **kwargs: object) -> httpx.Response:
+            payload = kwargs.get("json", {})
+            model_name = str(payload.get("model", "")) if isinstance(payload, dict) else ""
+            called_models.append(model_name)
+            req = httpx.Request("POST", url)
+            if model_name == "model-a":
+                return httpx.Response(429, headers={"retry-after": "120"}, request=req)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"verdict": "rotated_ok"}'}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                },
+                request=req,
+            )
+
+        with patch.object(httpx.AsyncClient, "post", fake_post):
+            res = await client.generate_structured("sys", "usr", TinyReply)
+
+        self.assertEqual(called_models, ["model-a", "model-b"])
+        self.assertEqual(res.model_used, "groq/model-b")
+        self.assertEqual(res.parsed.verdict, "rotated_ok")
+        self.assertEqual(client.model, "model-b")
+
+    async def test_runtime_settings_persistence_and_batch_tickers(self) -> None:
+        from adapters.cex_plugin import CexPlugin
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "settings.db"
+            db1 = Database(db_file)
+            await db1.connect(1000.0)
+            await db1.set_runtime_setting("paused", "true")
+            await db1.set_runtime_setting("execution_mode", "auto_paper")
+            await db1.set_runtime_setting("cex_trading_enabled", "false")
+            await db1.close()
+
+            # Re-open SQLite to verify settings survive process restart
+            db2 = Database(db_file)
+            await db2.connect(1000.0)
+            saved = await db2.get_runtime_settings()
+            self.assertEqual(saved["paused"], "true")
+            self.assertEqual(saved["execution_mode"], "auto_paper")
+            self.assertEqual(saved["cex_trading_enabled"], "false")
+            await db2.close()
+
+        plugin = CexPlugin("binanceus")
+
+        async def fake_fetch_tickers(syms: list[str]) -> dict[str, dict[str, object]]:
+            return {
+                sym: {"last": 100.0 + idx, "percentage": 1.25, "high": 105.0, "low": 95.0}
+                for idx, sym in enumerate(syms)
+            }
+
+        plugin._client.fetch_tickers = fake_fetch_tickers  # type: ignore[method-assign]
+        quotes = await plugin.fetch_ticker_quotes(["BTC/USDT", "ETH/USDT"])
+        self.assertEqual(len(quotes), 2)
+        self.assertEqual(quotes[0].symbol, "BTC/USDT")
+        self.assertEqual(quotes[0].price, 100.0)
+        self.assertEqual(quotes[1].symbol, "ETH/USDT")
+        self.assertEqual(quotes[1].price, 101.0)
+        await plugin.close()
+
+    async def test_alpaca_stock_bracket_payload_and_leg_cleanup(self) -> None:
+        import httpx
+        from core.alpaca_broker import build_alpaca_stock_order_payload
+
+        # Long US stock bracket payload
+        long_p = build_alpaca_stock_order_payload(
+            alpaca_sym="SPY",
+            shares=2,
+            side=TradeSide.BUY,
+            entry_price=500.0,
+            stop_loss=490.0,
+            take_profit=520.0,
+            client_order_id="ord_spy_long",
+            use_bracket=True,
+        )
+        self.assertEqual(long_p["order_class"], "bracket")
+        self.assertEqual(long_p["time_in_force"], "gtc")
+        self.assertEqual(long_p["stop_loss"], {"stop_price": "490.00"})
+        self.assertEqual(long_p["take_profit"], {"limit_price": "520.00"})
+
+        # Short US stock bracket payload
+        short_p = build_alpaca_stock_order_payload(
+            alpaca_sym="NVDA",
+            shares=5,
+            side=TradeSide.SELL,
+            entry_price=120.0,
+            stop_loss=124.0,
+            take_profit=112.0,
+            client_order_id="ord_nvda_short",
+            use_bracket=True,
+        )
+        self.assertEqual(short_p["order_class"], "bracket")
+        self.assertEqual(short_p["side"], "sell")
+        self.assertEqual(short_p["stop_loss"], {"stop_price": "124.00"})
+        self.assertEqual(short_p["take_profit"], {"limit_price": "112.00"})
+
+        # Invalid bracket bounds fall back safely to simple market order
+        bad_p = build_alpaca_stock_order_payload(
+            alpaca_sym="SPY",
+            shares=1,
+            side=TradeSide.BUY,
+            entry_price=500.0,
+            stop_loss=505.0,
+            take_profit=495.0,
+            client_order_id="ord_spy_bad",
+            use_bracket=True,
+        )
+        self.assertNotIn("order_class", bad_p)
+        self.assertEqual(bad_p["time_in_force"], "day")
+
+        # close_position must cancel open bracket legs BEFORE DELETE /positions/{symbol}
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "bracket_close.db")
+            await db.connect(10000.0)
+            bus = EventBus(db)
+            notifier = TelegramNotifier("", "")
+            ab = AlpacaBroker(db, bus, notifier, TradingMode.TESTNET, "pk", "ps", "")
+
+            now = utc_now_iso()
+            await db.save_position(
+                Position(
+                    id="pos_spy_1",
+                    client_order_id="ord_spy_long",
+                    market=MarketType.CEX,
+                    symbol="SPY",
+                    title="SPY Long",
+                    side=TradeSide.BUY,
+                    entry_price=500.0,
+                    current_price=505.0,
+                    size_usd=1000.0,
+                    stop_loss=490.0,
+                    take_profit=520.0,
+                    pnl_usd=10.0,
+                    pnl_pct=1.0,
+                    status=PositionStatus.OPEN,
+                    opened_at=now,
+                    closed_at=None,
+                )
+            )
+
+            call_log: list[str] = []
+
+            async def fake_get(path: str, **kwargs: object) -> httpx.Response:
+                call_log.append(f"GET {path}")
+                req = httpx.Request("GET", f"https://paper-api.alpaca.markets/v2{path}")
+                if path == "/orders":
+                    return httpx.Response(200, json=[{"id": "leg_sl_1"}, {"id": "leg_tp_2"}], request=req)
+                return httpx.Response(200, json={"status": "filled", "filled_avg_price": "505.50"}, request=req)
+
+            async def fake_delete(path: str, **kwargs: object) -> httpx.Response:
+                call_log.append(f"DELETE {path}")
+                req = httpx.Request("DELETE", f"https://paper-api.alpaca.markets/v2{path}")
+                if path == "/positions/SPY":
+                    return httpx.Response(200, json={"id": "close_ord_1"}, request=req)
+                return httpx.Response(204, request=req)
+
+            ab._client.get = fake_get  # type: ignore[method-assign]
+            ab._client.delete = fake_delete  # type: ignore[method-assign]
+
+            closed = await ab.close_position("pos_spy_1", 505.0, "test_trail")
+            self.assertEqual(closed.status, PositionStatus.CLOSED)
+            self.assertEqual(
+                call_log[:4],
+                ["GET /orders", "DELETE /orders/leg_sl_1", "DELETE /orders/leg_tp_2", "DELETE /positions/SPY"],
+            )
+            await ab.close()
+            await db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

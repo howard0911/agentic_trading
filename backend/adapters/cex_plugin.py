@@ -191,6 +191,43 @@ class CexPlugin:
     async def fetch_ticker_quote(self, symbol: str) -> MarketQuote:
         """Fetch live spot ticker quote (price, 24h change, 24h high/low)."""
         ticker = await self._client.fetch_ticker(symbol)
+        return self._ticker_to_quote(symbol, ticker)
+
+    async def fetch_ticker_quotes(self, symbols: list[str]) -> list[MarketQuote]:
+        """Fetch live spot ticker quotes in a single batch call when supported by CCXT."""
+        if not symbols:
+            return []
+        try:
+            tickers = await self._client.fetch_tickers(symbols)
+        except Exception as exc:
+            logger.warning(
+                "Batch fetch_tickers failed, falling back to sequential fetch",
+                extra={"exchange": self._exchange_id, "error": str(exc)},
+            )
+            quotes: list[MarketQuote] = []
+            for sym in symbols:
+                try:
+                    quotes.append(await self.fetch_ticker_quote(sym))
+                except Exception as inner_exc:
+                    logger.warning(
+                        "Market ticker failed",
+                        extra={"symbol": sym, "error": str(inner_exc)},
+                    )
+            return quotes
+
+        quotes = []
+        for sym in symbols:
+            ticker = tickers.get(sym)
+            if ticker is None:
+                continue
+            try:
+                quotes.append(self._ticker_to_quote(sym, ticker))
+            except Exception as exc:
+                logger.warning("Invalid batch ticker payload", extra={"symbol": sym, "error": str(exc)})
+        return quotes
+
+    def _ticker_to_quote(self, symbol: str, ticker: dict[str, object]) -> MarketQuote:
+        """Normalize a raw CCXT ticker dictionary into a MarketQuote."""
         last = ticker.get("last") or ticker.get("close")
         if last is None:
             raise RuntimeError(f"No last price returned by {self._exchange_id} for {symbol}")

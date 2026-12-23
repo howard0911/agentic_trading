@@ -54,6 +54,46 @@ def to_alpaca_position_symbol(symbol: str) -> str:
     return to_alpaca_crypto_symbol(symbol).replace("/", "")
 
 
+def build_alpaca_stock_order_payload(
+    alpaca_sym: str,
+    shares: int,
+    side: TradeSide,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    client_order_id: str,
+    use_bracket: bool,
+) -> dict[str, object]:
+    """Build an Alpaca US equity/ETF market order payload, with native GTC bracket SL/TP when valid."""
+    order_side = "sell" if side == TradeSide.SELL else "buy"
+    base_payload: dict[str, object] = {
+        "symbol": alpaca_sym,
+        "qty": str(max(1, shares)),
+        "side": order_side,
+        "type": "market",
+        "time_in_force": "day",
+        "client_order_id": client_order_id[:48],
+    }
+    if not use_bracket or entry_price <= 0 or stop_loss <= 0 or take_profit <= 0:
+        return base_payload
+
+    entry_r = round(entry_price, 2)
+    sl_r = round(stop_loss, 2)
+    tp_r = round(take_profit, 2)
+    is_valid_long = side != TradeSide.SELL and sl_r <= round(entry_r - 0.02, 2) and tp_r >= round(entry_r + 0.02, 2)
+    is_valid_short = side == TradeSide.SELL and tp_r <= round(entry_r - 0.02, 2) and sl_r >= round(entry_r + 0.02, 2)
+    if not (is_valid_long or is_valid_short):
+        return base_payload
+
+    return {
+        **base_payload,
+        "time_in_force": "gtc",
+        "order_class": "bracket",
+        "take_profit": {"limit_price": f"{tp_r:.2f}"},
+        "stop_loss": {"stop_price": f"{sl_r:.2f}"},
+    }
+
+
 class AlpacaBroker(PaperBroker):
     """Real Alpaca Paper/Live execution broker supporting 24/7 US crypto spot orders."""
 
@@ -148,14 +188,16 @@ class AlpacaBroker(PaperBroker):
 
         if is_stock:
             shares = max(1, int(order.size_usd / max(order.entry_price, 0.01)))
-            order_payload: dict[str, object] = {
-                "symbol": alpaca_sym,
-                "qty": str(shares),
-                "side": order_side,
-                "type": "market",
-                "time_in_force": "day",
-                "client_order_id": order.client_order_id[:48],
-            }
+            order_payload = build_alpaca_stock_order_payload(
+                alpaca_sym=alpaca_sym,
+                shares=shares,
+                side=order.side,
+                entry_price=order.entry_price,
+                stop_loss=order.stop_loss,
+                take_profit=order.take_profit,
+                client_order_id=order.client_order_id,
+                use_bracket=True,
+            )
         else:
             order_payload = {
                 "symbol": alpaca_sym,
@@ -167,6 +209,23 @@ class AlpacaBroker(PaperBroker):
             }
 
         resp = await self._client.post("/orders", json=order_payload)
+        if resp.status_code == 422 and is_stock and order_payload.get("order_class") == "bracket":
+            logger.warning(
+                "Alpaca bracket order rejected (HTTP 422); retrying as simple market order",
+                extra={"symbol": alpaca_sym, "detail": resp.text[:200]},
+            )
+            fallback_cid = f"{order.client_order_id[:43]}_mkt"
+            fallback_payload = build_alpaca_stock_order_payload(
+                alpaca_sym=alpaca_sym,
+                shares=shares,
+                side=order.side,
+                entry_price=order.entry_price,
+                stop_loss=order.stop_loss,
+                take_profit=order.take_profit,
+                client_order_id=fallback_cid,
+                use_bracket=False,
+            )
+            resp = await self._client.post("/orders", json=fallback_payload)
         if resp.status_code >= 400:
             raise RuntimeError(f"Alpaca order rejected HTTP {resp.status_code}: {resp.text[:240]}")
 
@@ -268,13 +327,36 @@ class AlpacaBroker(PaperBroker):
         )
         return position
 
+    async def _cancel_open_orders_for_symbol(self, alpaca_sym: str) -> int:
+        """Cancel open bracket SL/TP child orders for a symbol so close_position is never qty-locked."""
+        resp = await self._client.get(
+            "/orders",
+            params={"status": "open", "symbols": alpaca_sym, "limit": "50"},
+        )
+        if resp.status_code != 200:
+            return 0
+        items = resp.json()
+        if not isinstance(items, list):
+            return 0
+        canceled = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            oid = str(item.get("id") or "")
+            if not oid:
+                continue
+            del_resp = await self._client.delete(f"/orders/{oid}")
+            if del_resp.status_code in (200, 204):
+                canceled += 1
+        return canceled
+
     async def close_position(
         self,
         position_id: str,
         exit_price: float,
         reason: str,
     ) -> Position:
-        """Close the real Alpaca crypto position via DELETE /positions/{symbol} and record PnL."""
+        """Cancel any open bracket legs, close the Alpaca position, and record PnL."""
         pos = await self._db.get_position(position_id)
         if pos is None:
             raise KeyError(f"Position not found: {position_id}")
@@ -283,11 +365,14 @@ class AlpacaBroker(PaperBroker):
 
         real_exit_price = exit_price
         if pos.market == MarketType.CEX:
+            is_stock = is_us_stock_symbol(pos.symbol)
             pos_sym = (
                 pos.symbol.strip().upper()
-                if is_us_stock_symbol(pos.symbol)
+                if is_stock
                 else to_alpaca_position_symbol(pos.symbol)
             )
+            if is_stock:
+                await self._cancel_open_orders_for_symbol(pos_sym)
             resp = await self._client.delete(f"/positions/{pos_sym}")
             if resp.status_code in (200, 201):
                 close_order = resp.json()
