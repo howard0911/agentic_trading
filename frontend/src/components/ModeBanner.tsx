@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Pause, Play, ShieldAlert, Trash2 } from "lucide-react";
+import { Pause, Play, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
 import { ClearHistoryModal } from "@/components/ClearHistoryModal";
 
 export function ModeBanner() {
   const [clearOpen, setClearOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const {
     connected,
     loading,
@@ -18,8 +19,18 @@ export function ModeBanner() {
     toggleKillSwitch,
     setExecutionMode,
     setMarketEnabled,
+    syncExchanges,
     triggerNow,
   } = useBotStore();
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      await syncExchanges();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const modeBadge = loading
     ? {
@@ -148,6 +159,17 @@ export function ModeBanner() {
               自動模式
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={() => void handleSync()}
+            title="立即與 Alpaca / Kalshi 雙向同步餘額與持倉"
+            className="flex min-h-9 items-center gap-1.5 rounded border border-[#222226] bg-[#111113] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-zinc-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-zinc-400 ${syncing ? "animate-spin" : ""}`} />
+            同步
+          </button>
 
           <button
             type="button"

@@ -377,6 +377,29 @@ class KalshiPlugin:
         data = resp.json()
         return round(float(data.get("balance") or 0.0) / 100.0, 2)
 
+    async def fetch_resting_order_tickers(self) -> set[str]:
+        """Return set of PM-<ticker> symbols that currently have resting orders on Kalshi."""
+        if not self.can_trade:
+            return set()
+        path = f"{KALSHI_API_PREFIX}/portfolio/orders"
+        headers = self._auth_headers("GET", path)
+        try:
+            resp = await self._client.get(path, headers=headers, params={"status": "resting"})
+            if resp.status_code != 200:
+                return set()
+            orders = resp.json().get("orders") or []
+            result: set[str] = set()
+            for item in orders:
+                if not isinstance(item, dict):
+                    continue
+                ticker = str(item.get("ticker") or "").strip()
+                if ticker:
+                    result.add(f"PM-{ticker}")
+            return result
+        except Exception as exc:
+            logger.debug("Kalshi resting orders lookup skipped", extra={"error": str(exc)})
+            return set()
+
     async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
         """Fetch real open Kalshi binary contract positions for local SQLite sync."""
         if not self.can_trade:

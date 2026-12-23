@@ -81,6 +81,7 @@ interface BotStore {
   toggleKillSwitch: () => Promise<void>;
   setExecutionMode: (mode: ExecutionMode) => Promise<void>;
   setMarketEnabled: (market: "cex" | "polymarket", enabled: boolean) => Promise<void>;
+  syncExchanges: () => Promise<void>;
   triggerNow: (symbol?: string, market?: MarketType) => Promise<void>;
   deleteHistory: (params: {
     startIso: string | null;
@@ -315,6 +316,16 @@ export const useBotStore = create<BotStore>((set, get) => ({
         if (typeof event.data.pm_trading_enabled === "boolean") {
           next.pmTradingEnabled = event.data.pm_trading_enabled;
         }
+        if (typeof event.data.balance === "number") {
+          next.balance = event.data.balance;
+        }
+        if (typeof event.data.equity === "number") {
+          next.equity = event.data.equity;
+        }
+        if (event.data.equity_point) {
+          const pt = event.data.equity_point as EquityPoint;
+          next.equityCurve = [...state.equityCurve, pt].slice(-60);
+        }
       }
 
       return next;
@@ -438,6 +449,28 @@ export const useBotStore = create<BotStore>((set, get) => ({
           error: null,
         });
       }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "無法連線後端" });
+    }
+  },
+
+  syncExchanges: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/reconcile`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+        return;
+      }
+      if (!res.ok) {
+        const detail = await res.text();
+        set({ error: `同步失敗：${detail}` });
+        return;
+      }
+      set({ error: null });
+      await get().fetchSnapshot();
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "無法連線後端" });
     }

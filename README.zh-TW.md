@@ -1,7 +1,7 @@
 <h1 align="center">Agentic Trading Desk</h1>
 
 <p align="center">
-  <strong>24/7 雙市場（加密貨幣 CEX + Polymarket 預測市場）Multi-Agent 自動交易與即時動畫監控控制台</strong>
+  <strong>24/7 雙市場（加密貨幣 CEX + Kalshi / Polymarket 預測市場）Multi-Agent 自動交易桌、雙向即時對帳與確定性風控系統</strong>
 </p>
 
 <p align="center">
@@ -19,25 +19,29 @@
 
 **Agentic Trading Desk** 的目標，是打造一套**新手看得懂、同時具備 24/7 實盤安全底線**的雙市場自動化交易系統：
 
-1. **雙市場同台運作**：將**主流加密貨幣交易所（CEX，預設 Binance.US）**與**預測市場（Polymarket）**做成可插拔插件，共享同一套帳戶淨值、帳本與風控。
-2. **把 AI 思考過程演給你看**：用會發光的即時網頁動畫，完整呈現「免費濾網 → 市場分析師 → 多空 1 輪辯論 → 決策主腦 → 純程式風控 → 工單／自動下單」每一步。
-3. **確定性安全底線**：LLM 只負責產出結構化提案 JSON，**永遠無權直接下單或繞過停損**；實盤開關鎖死在後端 `.env`（預設 `paper` 模擬盤），網頁端只提供人工核准工單與緊急煞車（Kill Switch）。
+1. **雙市場美國合規同台運作**：**加密貨幣（Binance.US 公開行情 + Alpaca Paper/Live 或 CCXT）**與**預測市場（一行切換 `PREDICTION_PROVIDER=kalshi|polymarket`：美國 CFTC 合規 Kalshi Demo/Live V2 真下單，或 Polymarket 唯讀行情）**，共享同一套帳戶淨值、帳本與風控。
+2. **把 AI 思考過程演給你看**：以低雜訊的「機構碳黑終端」介面，即時呈現「免費濾網 → 5 大維度分析師 → 多空 1 輪辯論 → 決策主腦 → 純程式風控 → 執行閘門 → 盤後覆盤官」每一步。
+3. **確定性安全底線與雙向對帳**：LLM 只負責產出結構化提案 JSON，**永遠無權直接下單或繞過停損**；實盤開關鎖死在後端 `.env`，網頁端提供**雙市場獨立開關（CEX / 預測市場）**、**一鍵同步**、人工核准工單與醒目紅色緊急煞車（Kill Switch）。
 
 ---
 
 ## 核心特色
 
-- **4 大新手看得懂的即時動畫介面**
-  - **發光決策流水線（React Flow）**：即時亮燈顯示目前執行到哪個 Agent，點擊任一節點即可展開白話推理摘要；被風控攔截時亮紅燈並說明原因。
-  - **持倉安全帶（Framer Motion）**：用橫向紅（停損）／綠（停利）進度條與即時滑動游標顯示持倉狀態，支援 CEX 幣價與 Polymarket 二元合約（`$0.01–$0.99`、YES/NO 標籤、到期倒數）。
-  - **白話即時日誌與成交紀錄**：以中文事件卡片取代冰冷 Log，並支援自訂日期區間清除歷史紀錄與帳戶重置。
-  - **雙市場即時行情與淨值儀表板（Recharts）**：每 3 秒更新 Binance.US 幣價、每 15 秒更新 Polymarket 熱門預測市場賠率，點任一項目「分析」即可立刻喚醒多 Agent 辯論。
-- **低成本 LLM 分層架構**
-  - 免費 Python 異動濾網先過濾無聊盤面，不浪費 API 額度。
-  - 主力使用 **Groq Free Tier（`openai/gpt-oss-20b`，`$0.00`）**，異常時自動降級至 **Google Gemini（`gemini-3.5-flash-lite`）**。
-- **純 Python 風控鐵律與多層熔斷**
-  - 單筆倉位上限（10%）、雙市場合併總曝險上限（50%）、`min_notional` 檢查、重複持倉阻擋、Polymarket `$0.01–$0.99` 邊界檢查。
-  - 單日最大虧損熔斷（`-5%`）、連續 API 失敗熔斷、每日 LLM 預算上限熔斷。
+- **機構碳黑終端介面（`IBM Plex` + `Noto Sans TC` 統一繁中字體）**
+  - **8 節點動態決策流水線（React Flow）**：執行中節點底部顯示即時掃描光條與流動連線動畫，點擊任一節點即可查看白話推理、信心度與花費。
+  - **雙市場獨立開關與一鍵同步**：頂部指令列可隨時獨立開關 **CEX** 與 **預測市場** 自動交易，並可點「同步」立即與交易所對帳。
+  - **持倉安全帶（Framer Motion）**：極細 4px 停損／停利進度軌與即時滑動游標，支援 CEX 幣價與 Kalshi / Polymarket 二元合約（`$0.01–$0.99`、YES/NO 標籤、到期倒數）。
+  - **雙市場緊湊報價表與交易日誌**：同步監控 8 個主流 CEX 幣種（`BTC, ETH, SOL, DOGE, AVAX, LINK, XRP, AAVE`）與 6 個活躍預測市場（優先挑選有真實買賣盤事件），每列支援一鍵「分析 →」。
+- **CEX 5 大免費情報 + 擇優掃描 + 盤後覆盤官（Reflector）**
+  - **擇優掃描（Top Mover）**：自動跳過已持倉與剛分析幣種，直接鎖定當下動能最活躍的幣進場分析。
+  - **5 大免費加密情報（`$0`）**：結合 **15m/1h/4h 多時間框架**、**4h 支撐壓力與 ATR(14)%**、**前 10 檔盤口價差與買賣失衡**、**BTC 大盤連動**、**恐懼貪婪指數**與 **幣種即時新聞**。
+  - **盤後覆盤官（Reflector Agent）**：每當持倉停利／停損或外部平倉時，背景提煉 1 條可執行教訓存入 SQLite `trade_lessons`，供下次決策主腦學習參考。
+- **Groq 多模型免費輪替池 + 429 自動冷卻**
+  - 免費 Python 異動濾網先過濾平盤，不浪費 API 額度。
+  - 主力自動輪替 **Groq Free Tier 多顆模型（`openai/gpt-oss-20b` → `qwen/qwen3.8-27b` → `openai/gpt-oss-120b`，合計 300 次/天免費）**，撞 429 自動依 `retry-after` 冷卻並秒切下一顆，全數冷卻時無縫降級至 **Google Gemini（`gemini-3.5-flash-lite`）**。
+- **每 20 秒雙向即時對帳與純 Python 風控**
+  - `ExchangeReconciler` 每 20 秒背景雙向同步 Alpaca + Kalshi 餘額、外部開倉與外部平倉（並保護 Kalshi 排隊掛單不被誤關），自動寫入成交紀錄並透過 WebSocket 即時更新畫面。
+  - 單筆倉位上限（10%）、雙市場合併總曝險上限（50%）、Kalshi 現金比例保護、`min_notional`、單日虧損熔斷（`-5%`）、API 連續失敗熔斷與每日 LLM 預算上限熔斷。
 - **Telegram 雙向遠端監控**
   - 待審工單、成交、自動平倉與熔斷即時推播至手機，並支援遠端指令：`/status`、`/stop`、`/resume`、`/help`。
 
@@ -64,18 +68,19 @@ small_auto_trade/
 ├── backend/                      # Python 3.11+ / FastAPI / SQLite / WebSocket
 │   ├── adapters/
 │   │   ├── models.py             # 統一 Pydantic 資料模型
-│   │   ├── cex_plugin.py         # Binance.US 免費公開行情與指標 (ccxt.async_support)
+│   │   ├── cex_plugin.py         # Binance.US 5 大免費情報（15m/1h/4h、盤口、ATR、BTC、恐懼指數、新聞）
+│   │   ├── kalshi_plugin.py      # 美國 CFTC 合規 Kalshi Demo/Live V2 下單（Ed25519 / RSA-PSS）
 │   │   └── polymarket_plugin.py  # Polymarket Gamma/CLOB 免費公開賠率 + Google News RSS
 │   ├── agents/
 │   │   ├── trigger.py            # 免費 Python 雙市場異動濾網
-│   │   ├── llm_client.py         # Groq 主力 → Gemini 備援 結構化輸出用戶端
-│   │   └── orchestrator.py       # 雙市場多 Agent 管線協調器
+│   │   ├── llm_client.py         # Groq 多模型 429 輪替池 → Gemini 備援
+│   │   └── orchestrator.py       # 擇優掃描雙市場管線 + 盤後覆盤官 Reflector
 │   ├── core/
 │   │   ├── risk_manager.py       # 純 Python 確定性風控與熔斷器
-│   │   ├── paper_broker.py       # 模擬盤帳本、工單審核與觸價自動平倉
+│   │   ├── paper_broker.py       # 模擬盤帳本、工單審核、Kalshi 成交狀態辨識與自動平倉
 │   │   ├── alpaca_broker.py      # 美國合規 Alpaca Paper（免費 $100k 假錢真下單）/ Live 引擎
 │   │   ├── live_broker.py        # CCXT Testnet/Live 實盤引擎（含交易所原生硬停損）
-│   │   ├── reconciler.py         # 開機與手動自動對帳模組
+│   │   ├── reconciler.py         # 開機 + 每 20 秒持續雙向對帳模組（含 Kalshi 掛單保護）
 │   │   ├── auth.py               # HMAC-SHA256 儀表板登入驗證
 │   │   ├── database.py           # 非同步 SQLite (WAL) 持久化與復盤記憶
 │   │   ├── event_bus.py          # WebSocket 事件廣播匯流排
@@ -138,7 +143,7 @@ DOMAIN=trade.yourdomain.com docker compose up -d --build
 - [x] **Phase 1**：Mock 驅動的完整多 Agent 視覺化控制台與工單閉環
 - [x] **Phase 2**：接入 Binance.US 真實行情、Groq/Gemini 多 Agent 管線、純 Python 熔斷器與 Telegram 雙向指令
 - [x] **Phase 3**：外掛 Polymarket 預測市場（Gamma/CLOB 免費公開行情 + Google News Superforecasting 勝率分析 + 雙市場統一風控）
-- [x] **Phase 4（核心與部署基礎設施）**：`LiveBroker`（含 CEX 原生硬停損）、`ExchangeReconciler` 開機對帳、儀表板密碼登入、Docker + Caddy HTTPS、SQLite 熱備份與安全自動化測試（*營運階段：7 天 Testnet → 微額實盤待執行*）
+- [x] **Phase 4（核心、基礎設施與雙向合規測試網）**：`AlpacaBroker` + `KalshiPlugin` V2（Ed25519/RSA）+ `LiveBroker`、每 20 秒雙向持續對帳 `ExchangeReconciler`、CEX 5 大情報 + 擇優掃描 + 盤後覆盤官、Groq 多模型 429 輪替、機構碳黑前端與雙市場獨立開關、儀表板登入、Docker + Caddy HTTPS、SQLite 熱備份與安全自動化測試（*營運階段：7 天 Testnet → 微額實盤待執行*）
 
 ---
 

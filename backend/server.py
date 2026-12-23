@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     polymarket_min_liquidity: float = 10000.0
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
+    groq_fallback_models: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     initial_balance: float = 1000.0
@@ -130,7 +131,12 @@ elif settings.broker_provider == "ccxt" or settings.trading_mode in (TradingMode
     )
 else:
     broker = PaperBroker(db, bus, kalshi=kalshi_plugin)
-groq_client = GroqStructuredClient(settings.groq_api_key, settings.groq_model)
+groq_fallbacks = [m.strip() for m in settings.groq_fallback_models.split(",") if m.strip()]
+groq_client = GroqStructuredClient(
+    settings.groq_api_key,
+    settings.groq_model,
+    fallback_models=groq_fallbacks,
+)
 gemini_client = GeminiStructuredClient(settings.gemini_api_key, settings.gemini_model)
 llm_client = TieredLlmClient(groq=groq_client, gemini=gemini_client)
 
@@ -249,14 +255,32 @@ reconciler = ExchangeReconciler(
     symbols=symbols,
     pause_callback=_set_kill_switch_state,
     kalshi=kalshi_plugin,
+    reflect_callback=(
+        runner.reflect_on_closed_position
+        if isinstance(runner, LiveCexOrchestrator)
+        else None
+    ),
 )
+
+
+async def _periodic_reconcile_loop() -> None:
+    """Continuously sync Alpaca + Kalshi external opens/closes/balances every 20 seconds."""
+    while True:
+        await asyncio.sleep(20.0)
+        try:
+            await reconciler.reconcile(is_startup=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await db.connect(settings.initial_balance)
-    await reconciler.reconcile()
+    await reconciler.reconcile(is_startup=True)
     runner.start()
+    reconcile_task = asyncio.create_task(_periodic_reconcile_loop(), name="periodic-reconcile")
     notifier.start_command_polling(
         {
             "/status": _handle_tg_status,
@@ -268,6 +292,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        reconcile_task.cancel()
+        await asyncio.gather(reconcile_task, return_exceptions=True)
         await notifier.stop_command_polling()
         await runner.stop()
         if isinstance(broker, (LiveBroker, AlpacaBroker)):
@@ -420,8 +446,8 @@ async def get_snapshot() -> SnapshotResponse:
 
 @app.post("/api/reconcile", dependencies=[Depends(require_auth)])
 async def run_reconcile() -> dict[str, object]:
-    """Manually trigger exchange-vs-SQLite state reconciliation."""
-    warnings = await reconciler.reconcile()
+    """Manually trigger exchange-vs-SQLite two-way state reconciliation."""
+    warnings = await reconciler.reconcile(is_startup=False)
     return {"status": "warnings" if warnings else "clean", "warnings": warnings}
 
 

@@ -131,7 +131,9 @@ small_auto_trade/
   - [x] 實作 `core/live_broker.py` 與 `core/alpaca_broker.py`（一行 `BROKER_PROVIDER=paper|alpaca|ccxt` 切換）：
     - **Alpaca Paper / Live**（美國合規、免費 `$100,000` 官方假錢真實 API 撮合，自動對應 `BTC/USDT → BTC/USD`）與 **CCXT 實盤／Testnet**（強制帶唯一 `clientOrderId` 冪等鍵、`LIVE_TRADING_CONFIRM=YES` 雙重保險鎖，成交後立即掛出交易所原生 Stop-Loss 保護單）。
     - Polymarket 實盤隔離鎖（預設 `POLYMARKET_LIVE_ENABLED=false`，避免未經合規與熱錢包設定前誤下實盤）。
-  - [x] 實作 `core/reconciler.py`：**開機與手動（`POST /api/reconcile`）自動對帳**，比對交易所真實餘額與掛單，若發現孤兒單或持倉不同步立即發送 Telegram 告警並自動啟動 Kill Switch 暫停開新倉。
+  - [x] 實作 `adapters/kalshi_plugin.py`（美國 CFTC 合規 Kalshi Demo/Live，支援 Create Order V2、Ed25519/RSA-PSS 簽章、優先挑選有真實買賣盤報價市場與排隊掛單保護）並透過 `PREDICTION_PROVIDER=polymarket|kalshi` 一行切換。
+  - [x] 升級 `adapters/cex_plugin.py`、`agents/orchestrator.py` 與 `agents/llm_client.py`：5 大免費 CEX 情報（15m/1h/4h、盤口深度失衡、4h 支撐壓力與 ATR%、BTC 大盤連動、恐懼貪婪指數與新聞）、8 幣擇優 Top-Mover 掃描、平倉後覆盤官（Reflector Agent + `trade_lessons` 表）、Groq 多模型 429 自動冷卻輪替池（`gpt-oss-20b → qwen3.8-27b → gpt-oss-120b`）與前端雙市場獨立開關。
+  - [x] 實作 `core/reconciler.py`：**開機 + 每 20 秒背景雙向持續對帳 + 手動一鍵同步（`POST /api/reconcile`）**，完整同步 Alpaca + Kalshi 合併現金、外部開倉與外部平倉（自動寫入成交紀錄、即時推送 WebSocket、觸發盤後覆盤並保護 Kalshi 排隊掛單），異常時送出 Telegram 告警並自動啟動 Kill Switch。
   - [x] 補上儀表板安全保護：FastAPI（`core/auth.py` HMAC-SHA256 Bearer Token + WS `4401`）與 Next.js（`LoginGate.tsx`）登入驗證，搭配 `Caddyfile` 自動 HTTPS 反向代理。
   - [x] 撰寫 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.yml`（`restart: unless-stopped`）與 `backend/scripts/backup_sqlite.py`（SQLite 線上熱備份）及自動化安全測試 `backend/tests/test_phase4_safety.py`。
   - [ ] 執行 **階梯式實盤上線（Gradual Rollout，營運階段）**：
@@ -143,6 +145,6 @@ small_auto_trade/
 
 ---
 
-## 四、下一步動工建議
+## 四、目前狀態與下一步
 
-路線圖已對齊 **24/7 全自動實盤**，但實作仍採最穩的漸進式驗證。下一步建議直接擬定 **Phase 0 + Phase 1 的詳細動工方案**（確認資料夾結構、Event JSON 格式與 Mock 動畫細節），待你確認後即可開始建置專案。
+Phase 0 ～ Phase 4 全部程式碼、雙市場合規測試網（Alpaca Paper + Kalshi Demo V2）、雙向 20 秒自動對帳、5 大免費 CEX 情報、盤後覆盤官、Groq 多模型免費輪替與機構碳黑前端均已完成並通過測試。下一步進入營運驗證階段：使用 Testnet 連續穩定運行觀察勝率與風控表現，再視需求部署至 24/7 Docker VPS。
