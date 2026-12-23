@@ -32,6 +32,7 @@ from agents.llm_client import (
     TieredLlmClient,
 )
 from agents.orchestrator import LiveCexOrchestrator
+from core.alpaca_broker import AlpacaBroker
 from core.auth import issue_token, verify_password, verify_token
 from core.database import Database
 from core.event_bus import EventBus
@@ -47,11 +48,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     trading_mode: TradingMode = TradingMode.PAPER
+    broker_provider: Literal["paper", "alpaca", "ccxt"] = "paper"
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
     cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
     cex_api_key: str = ""
     cex_api_secret: str = ""
+    alpaca_api_key: str = ""
+    alpaca_api_secret: str = ""
     live_trading_confirm: str = ""
     polymarket_enabled: bool = True
     polymarket_live_enabled: bool = False
@@ -83,7 +87,17 @@ db = Database(Path(settings.db_path))
 bus = EventBus(db)
 notifier = TelegramNotifier(settings.telegram_bot_token, settings.telegram_chat_id)
 broker: PaperBroker
-if settings.trading_mode in (TradingMode.TESTNET, TradingMode.LIVE):
+if settings.broker_provider == "alpaca":
+    broker = AlpacaBroker(
+        db=db,
+        bus=bus,
+        notifier=notifier,
+        trading_mode=settings.trading_mode,
+        api_key=settings.alpaca_api_key,
+        api_secret=settings.alpaca_api_secret,
+        live_trading_confirm=settings.live_trading_confirm,
+    )
+elif settings.broker_provider == "ccxt" or settings.trading_mode in (TradingMode.TESTNET, TradingMode.LIVE):
     broker = LiveBroker(
         db=db,
         bus=bus,
@@ -231,7 +245,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     finally:
         await notifier.stop_command_polling()
         await runner.stop()
-        if isinstance(broker, LiveBroker):
+        if isinstance(broker, (LiveBroker, AlpacaBroker)):
             await broker.close()
         await db.close()
 
@@ -300,10 +314,16 @@ async def health() -> dict[str, object]:
     db_file = Path(settings.db_path)
     db_size_kb = round(db_file.stat().st_size / 1024.0, 2) if db_file.exists() else 0.0
     positions = await broker.list_open_positions()
+    broker_type = (
+        broker.broker_label
+        if isinstance(broker, AlpacaBroker)
+        else (f"ccxt-{settings.trading_mode.value}" if isinstance(broker, LiveBroker) else "paper")
+    )
     return {
         "status": "ok",
         "mode": settings.trading_mode.value,
-        "broker_type": "live" if isinstance(broker, LiveBroker) else "paper",
+        "broker_provider": settings.broker_provider,
+        "broker_type": broker_type,
         "auth_enabled": bool(settings.dashboard_password.strip()),
         "engine_mode": settings.engine_mode,
         "cex_exchange": settings.cex_exchange,

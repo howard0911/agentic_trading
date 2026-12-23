@@ -128,8 +128,8 @@ small_auto_trade/
 ### Phase 4：24/7 全自動實盤上線與雲端部署（預估 4～6 天）✅ 程式與部署基礎設施已完成
 **目標**：把驗證通過的系統升級為 **24/7 雲端常駐、具備完整防爆倉與對帳能力的真實市場自動交易系統**。
 - **任務清單**：
-  - [x] 實作 `core/live_broker.py`：
-    - CEX 實盤／Testnet 下單（強制帶唯一 `clientOrderId` 冪等鍵、`LIVE_TRADING_CONFIRM=YES` 雙重保險鎖）＋ **成交後立即掛出交易所原生 Stop-Loss 保護單（失敗立即市價平倉並發 Telegram 緊急告警）**。
+  - [x] 實作 `core/live_broker.py` 與 `core/alpaca_broker.py`（一行 `BROKER_PROVIDER=paper|alpaca|ccxt` 切換）：
+    - **Alpaca Paper / Live**（美國合規、免費 `$100,000` 官方假錢真實 API 撮合，自動對應 `BTC/USDT → BTC/USD`）與 **CCXT 實盤／Testnet**（強制帶唯一 `clientOrderId` 冪等鍵、`LIVE_TRADING_CONFIRM=YES` 雙重保險鎖，成交後立即掛出交易所原生 Stop-Loss 保護單）。
     - Polymarket 實盤隔離鎖（預設 `POLYMARKET_LIVE_ENABLED=false`，避免未經合規與熱錢包設定前誤下實盤）。
   - [x] 實作 `core/reconciler.py`：**開機與手動（`POST /api/reconcile`）自動對帳**，比對交易所真實餘額與掛單，若發現孤兒單或持倉不同步立即發送 Telegram 告警並自動啟動 Kill Switch 暫停開新倉。
   - [x] 補上儀表板安全保護：FastAPI（`core/auth.py` HMAC-SHA256 Bearer Token + WS `4401`）與 Next.js（`LoginGate.tsx`）登入驗證，搭配 `Caddyfile` 自動 HTTPS 反向代理。

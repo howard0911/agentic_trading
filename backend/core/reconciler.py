@@ -6,6 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from adapters.models import FeedEvent, MarketType, new_id, utc_now_iso
+from core.alpaca_broker import AlpacaBroker
 from core.broker_base import Broker, Reconciler
 from core.database import Database
 from core.event_bus import EventBus
@@ -38,7 +39,7 @@ class ExchangeReconciler(Reconciler):
     async def reconcile(self) -> list[str]:
         """Run reconciliation. Returns a list of human-readable warnings (empty = clean)."""
         warnings: list[str] = []
-        if not isinstance(self._broker, LiveBroker):
+        if not isinstance(self._broker, (LiveBroker, AlpacaBroker)):
             self.last_warnings = []
             return []
 

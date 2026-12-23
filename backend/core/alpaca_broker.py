@@ -1,0 +1,285 @@
+"""Alpaca Paper/Live Crypto Broker via REST API v2 (US-compliant, zero extra dependencies)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import httpx
+
+from adapters.models import (
+    FeedEvent,
+    MarketType,
+    NodeStatus,
+    OrderRequest,
+    Position,
+    PositionStatus,
+    TradeRecord,
+    TradingMode,
+    new_id,
+    utc_now_iso,
+)
+from core.database import Database
+from core.event_bus import EventBus
+from core.live_broker import ExchangeSnapshot
+from core.notifier import TelegramNotifier
+from core.paper_broker import PaperBroker
+
+logger = logging.getLogger(__name__)
+
+ALPACA_PAPER_BASE = "https://paper-api.alpaca.markets/v2"
+ALPACA_LIVE_BASE = "https://api.alpaca.markets/v2"
+
+
+def to_alpaca_crypto_symbol(symbol: str) -> str:
+    """Convert CEX spot pair (e.g. BTC/USDT) into Alpaca crypto pair (BTC/USD)."""
+    clean = symbol.strip().upper()
+    if clean.endswith("/USDT"):
+        return clean[:-1]
+    if "/" not in clean and clean.endswith("USDT"):
+        return f"{clean[:-4]}/USD"
+    return clean
+
+
+def to_alpaca_position_symbol(symbol: str) -> str:
+    """Convert pair (BTC/USDT or BTC/USD) into Alpaca position path symbol (BTCUSD)."""
+    return to_alpaca_crypto_symbol(symbol).replace("/", "")
+
+
+class AlpacaBroker(PaperBroker):
+    """Real Alpaca Paper/Live execution broker supporting 24/7 US crypto spot orders."""
+
+    def __init__(
+        self,
+        db: Database,
+        bus: EventBus,
+        notifier: TelegramNotifier,
+        trading_mode: TradingMode,
+        api_key: str,
+        api_secret: str,
+        live_trading_confirm: str,
+    ) -> None:
+        super().__init__(db, bus)
+        if trading_mode == TradingMode.LIVE and live_trading_confirm.strip().upper() != "YES":
+            raise RuntimeError(
+                "Safety lock: Alpaca TRADING_MODE=live requires LIVE_TRADING_CONFIRM=YES in backend/.env."
+            )
+        if not api_key.strip() or not api_secret.strip():
+            raise RuntimeError(
+                "BROKER_PROVIDER=alpaca requires ALPACA_API_KEY and ALPACA_API_SECRET in backend/.env."
+            )
+
+        self._notifier = notifier
+        self._trading_mode = trading_mode
+        self._is_live = trading_mode == TradingMode.LIVE
+        self._base_url = ALPACA_LIVE_BASE if self._is_live else ALPACA_PAPER_BASE
+        self._client = httpx.AsyncClient(
+            base_url=self._base_url,
+            timeout=15.0,
+            headers={
+                "APCA-API-KEY-ID": api_key.strip(),
+                "APCA-API-SECRET-KEY": api_secret.strip(),
+                "Accept": "application/json",
+            },
+        )
+
+    @property
+    def broker_label(self) -> str:
+        return "alpaca-live" if self._is_live else "alpaca-paper"
+
+    async def close(self) -> None:
+        """Close the underlying Alpaca HTTP client cleanly."""
+        await self._client.aclose()
+
+    async def _poll_order_fill(self, order_id: str, fallback_price: float) -> tuple[float, float | None]:
+        """Poll Alpaca order briefly for filled_avg_price and filled_qty."""
+        for _ in range(10):
+            resp = await self._client.get(f"/orders/{order_id}")
+            if resp.status_code == 200:
+                data = resp.json()
+                status = str(data.get("status") or "").lower()
+                avg_raw = data.get("filled_avg_price")
+                qty_raw = data.get("filled_qty")
+                if status == "filled" and avg_raw:
+                    return float(avg_raw), float(qty_raw) if qty_raw else None
+                if status in ("canceled", "expired", "rejected"):
+                    raise RuntimeError(f"Alpaca order {order_id} ended with status={status}")
+            await asyncio.sleep(0.5)
+        return fallback_price, None
+
+    async def place_order(self, order: OrderRequest) -> Position:
+        """Execute a real Alpaca crypto market buy order (Polymarket stays in paper ledger)."""
+        existing = await self._db.get_position_by_client_order_id(order.client_order_id)
+        if existing is not None:
+            return existing
+
+        # Keep Polymarket in local paper ledger while CEX executes on Alpaca
+        if order.market == MarketType.POLYMARKET:
+            return await super().place_order(order)
+
+        alpaca_sym = to_alpaca_crypto_symbol(order.symbol)
+        resp = await self._client.post(
+            "/orders",
+            json={
+                "symbol": alpaca_sym,
+                "notional": f"{order.size_usd:.2f}",
+                "side": "buy",
+                "type": "market",
+                "time_in_force": "gtc",
+                "client_order_id": order.client_order_id,
+            },
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Alpaca order rejected HTTP {resp.status_code}: {resp.text[:240]}")
+
+        created = resp.json()
+        order_id = str(created.get("id") or "")
+        fill_price, _ = (
+            await self._poll_order_fill(order_id, order.entry_price)
+            if order_id
+            else (order.entry_price, None)
+        )
+
+        # Sync cash balance from Alpaca account (fallback to local deduction on transient error)
+        try:
+            acct_resp = await self._client.get("/account")
+            if acct_resp.status_code == 200:
+                new_balance = round(float(acct_resp.json().get("cash") or 0.0), 2)
+            else:
+                balance, _, _ = await self._db.get_account_state()
+                new_balance = round(max(0.0, balance - order.size_usd), 2)
+        except Exception:
+            balance, _, _ = await self._db.get_account_state()
+            new_balance = round(max(0.0, balance - order.size_usd), 2)
+        await self._db.update_balance(new_balance)
+
+        position = Position(
+            id=new_id("pos"),
+            client_order_id=order.client_order_id,
+            market=order.market,
+            symbol=order.symbol,
+            title=order.title,
+            side=order.side,
+            entry_price=fill_price,
+            current_price=fill_price,
+            size_usd=order.size_usd,
+            stop_loss=order.stop_loss,
+            take_profit=order.take_profit,
+            pnl_usd=0.0,
+            pnl_pct=0.0,
+            status=PositionStatus.OPEN,
+            opened_at=utc_now_iso(),
+            closed_at=None,
+            expires_at=order.expires_at,
+        )
+        await self._db.save_position(position)
+
+        tag = "Alpaca 實盤" if self._is_live else "Alpaca 模擬盤"
+        trade = TradeRecord(
+            id=new_id("trd"),
+            client_order_id=order.client_order_id,
+            position_id=position.id,
+            market=order.market,
+            symbol=order.symbol,
+            title=order.title,
+            side=order.side,
+            action="OPEN",
+            price=fill_price,
+            size_usd=order.size_usd,
+            pnl_usd=None,
+            pnl_pct=None,
+            reason=f"[{tag} · {alpaca_sym}] {order.reason}",
+            executed_at=position.opened_at,
+        )
+        await self._db.save_trade(trade)
+
+        equity = await self.compute_equity()
+        point = await self._db.record_equity(equity)
+        await self._bus.emit(
+            FeedEvent(
+                id=new_id("evt"),
+                timestamp=utc_now_iso(),
+                type="ORDER_FILLED",
+                market=order.market,
+                tag=tag,
+                message=(
+                    f"{tag}真實成交 {alpaca_sym} ({order.side.value}) "
+                    f"${order.size_usd:.2f} @ ${fill_price:,.2f}"
+                ),
+                node_id="gate",
+                status=NodeStatus.PASSED,
+                token_cost=0.0,
+                data={
+                    "position": position.model_dump(),
+                    "trade": trade.model_dump(),
+                    "balance": new_balance,
+                    "equity": equity,
+                    "equity_point": point.model_dump(),
+                },
+            ),
+            persist=True,
+        )
+        return position
+
+    async def close_position(
+        self,
+        position_id: str,
+        exit_price: float,
+        reason: str,
+    ) -> Position:
+        """Close the real Alpaca crypto position via DELETE /positions/{symbol} and record PnL."""
+        pos = await self._db.get_position(position_id)
+        if pos is None:
+            raise KeyError(f"Position not found: {position_id}")
+        if pos.status == PositionStatus.CLOSED:
+            return pos
+
+        real_exit_price = exit_price
+        if pos.market == MarketType.CEX:
+            pos_sym = to_alpaca_position_symbol(pos.symbol)
+            resp = await self._client.delete(f"/positions/{pos_sym}")
+            if resp.status_code in (200, 201):
+                close_order = resp.json()
+                close_id = str(close_order.get("id") or "")
+                if close_id:
+                    real_exit_price, _ = await self._poll_order_fill(close_id, exit_price)
+            elif resp.status_code != 404:
+                raise RuntimeError(
+                    f"Alpaca close_position failed HTTP {resp.status_code}: {resp.text[:240]}"
+                )
+
+        return await super().close_position(position_id, real_exit_price, reason)
+
+    async def fetch_exchange_state(self, symbols: list[str]) -> ExchangeSnapshot:
+        """Fetch real Alpaca cash, crypto positions, and open orders for reconciliation."""
+        acct_resp = await self._client.get("/account")
+        acct_resp.raise_for_status()
+        acct = acct_resp.json()
+        free_cash = round(float(acct.get("cash") or 0.0), 2)
+
+        asset_totals: dict[str, float] = {"USD": free_cash, "USDT": free_cash}
+        pos_resp = await self._client.get("/positions")
+        if pos_resp.status_code == 200:
+            for item in pos_resp.json():
+                sym = str(item.get("symbol") or "").upper()
+                qty = float(item.get("qty") or 0.0)
+                if qty > 1e-8:
+                    base = sym.removesuffix("USD").removesuffix("USDT").replace("/", "")
+                    asset_totals[base] = qty
+
+        open_client_ids: list[str] = []
+        open_symbols: list[str] = []
+        ord_resp = await self._client.get("/orders", params={"status": "open"})
+        if ord_resp.status_code == 200:
+            for item in ord_resp.json():
+                cid = str(item.get("client_order_id") or item.get("id") or "")
+                if cid:
+                    open_client_ids.append(cid)
+                open_symbols.append(str(item.get("symbol") or ""))
+
+        return ExchangeSnapshot(
+            free_quote_usd=free_cash,
+            asset_totals=asset_totals,
+            open_order_client_ids=open_client_ids,
+            open_order_symbols=open_symbols,
+        )

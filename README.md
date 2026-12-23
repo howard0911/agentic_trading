@@ -73,6 +73,10 @@ small_auto_trade/
 │   ├── core/
 │   │   ├── risk_manager.py       # Pure-Python deterministic risk engine & circuit breakers
 │   │   ├── paper_broker.py       # Paper ledger, ticket approval state machine & auto TP/SL
+│   │   ├── alpaca_broker.py      # US-compliant Alpaca Paper ($100k fake money) / Live crypto broker
+│   │   ├── live_broker.py        # CCXT Testnet/Live broker with native exchange hard stop-loss
+│   │   ├── reconciler.py         # Startup & manual exchange-vs-SQLite reconciliation
+│   │   ├── auth.py               # HMAC-SHA256 dashboard authentication
 │   │   ├── database.py           # Async SQLite (WAL) persistence & reflective memory
 │   │   ├── event_bus.py          # WebSocket fan-out event bus
 │   │   └── notifier.py           # Telegram alerts & two-way remote commands
@@ -99,7 +103,7 @@ cd backend
 cp .env.example .env
 ```
 Add your free `GROQ_API_KEY` (and optionally `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`) in `backend/.env`.
-> `TRADING_MODE=paper` is locked by default—all market data comes from free public APIs with zero real funds at risk.
+> Switch execution brokers in one line via `BROKER_PROVIDER=paper | alpaca | ccxt` (`paper` = local SQLite ledger; `alpaca` = free US-compliant `$100,000` Alpaca Paper Trading real API orders or Live; `ccxt` = Binance/Kraken Testnet or Live).
 
 ### 2. Run Backend (Port 8000)
 ```bash

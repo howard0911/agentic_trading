@@ -73,6 +73,10 @@ small_auto_trade/
 │   ├── core/
 │   │   ├── risk_manager.py       # 純 Python 確定性風控與熔斷器
 │   │   ├── paper_broker.py       # 模擬盤帳本、工單審核與觸價自動平倉
+│   │   ├── alpaca_broker.py      # 美國合規 Alpaca Paper（免費 $100k 假錢真下單）/ Live 引擎
+│   │   ├── live_broker.py        # CCXT Testnet/Live 實盤引擎（含交易所原生硬停損）
+│   │   ├── reconciler.py         # 開機與手動自動對帳模組
+│   │   ├── auth.py               # HMAC-SHA256 儀表板登入驗證
 │   │   ├── database.py           # 非同步 SQLite (WAL) 持久化與復盤記憶
 │   │   ├── event_bus.py          # WebSocket 事件廣播匯流排
 │   │   └── notifier.py           # Telegram 告警推播與雙向遠端指令
@@ -99,7 +103,7 @@ cd backend
 cp .env.example .env
 ```
 在 `backend/.env` 中填入你的免費 `GROQ_API_KEY`（選填 `GEMINI_API_KEY` 作為備援、`TELEGRAM_BOT_TOKEN` 與 `TELEGRAM_CHAT_ID` 啟用手機推播）。
-> 預設 `TRADING_MODE=paper`，完全使用免費公開行情與本地模擬帳本，不會動用真實資金。
+> 透過 `BROKER_PROVIDER=paper | alpaca | ccxt` 一行切換下單引擎：`paper`（本機模擬帳本）、`alpaca`（美國合規免費 `$100,000` 官方假錢真 API 下單或實盤）、`ccxt`（Binance/Kraken Testnet 或實盤）。
 
 ### 3. 啟動後端（Port 8000）
 ```bash

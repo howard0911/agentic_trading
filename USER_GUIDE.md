@@ -86,8 +86,19 @@
 
 請務必**循序漸進，切勿一開始就直接投入真錢**：
 
-### 第 1 關：免費模擬盤觀察（現在就能開始）
-- 維持 `TRADING_MODE=paper` 跑 1～2 週，觀察 AI 的多空辯論品質、風控攔截是否合理，以及長期模擬勝率。
+### 第 1 關：模擬盤 & Alpaca 官方假錢（真 API 買賣，現在就能開始）
+- **本機模擬盤（免 Key）**：`BROKER_PROVIDER=paper`、`TRADING_MODE=paper`。
+- **一行切換 Alpaca 官方假錢（美國最推，免費 $100,000 真 API 撮合）**：
+  1. 到 https://app.alpaca.markets 免費開 Paper Trading 帳戶並產生一組 Paper API Key。
+  2. 修改 `backend/.env` 後重開 `start.bat` 即可開始真實下單（花的是官方假錢）：
+     ```env
+     TRADING_MODE=testnet
+     BROKER_PROVIDER=alpaca
+     ALPACA_API_KEY=你的_Paper_API_Key
+     ALPACA_API_SECRET=你的_Paper_Secret_Key
+     INITIAL_BALANCE=100000.0
+     ```
+  3. 可隨時改回 `BROKER_PROVIDER=paper` 切回本地模擬帳本。
 
 ### 第 2 關：租雲端主機 24/7 掛機 + Testnet 測試網（跑滿 7 天）
 1. 租一台平價 Linux VPS（例如每月約 $5–$6 的 Ubuntu 主機）並安裝 Docker。

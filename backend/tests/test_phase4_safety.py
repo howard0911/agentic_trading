@@ -21,6 +21,11 @@ from adapters.polymarket_plugin import (
     _parse_json_list,
 )
 from agents.trigger import evaluate_polymarket_trigger
+from core.alpaca_broker import (
+    AlpacaBroker,
+    to_alpaca_crypto_symbol,
+    to_alpaca_position_symbol,
+)
 from core.auth import issue_token, verify_password, verify_token
 from core.database import Database
 from core.event_bus import EventBus
@@ -201,6 +206,51 @@ class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
 
         expired_token = issue_token(secret, ttl_seconds=-10)
         self.assertFalse(verify_token(expired_token, secret))
+
+    async def test_alpaca_broker_symbol_mapping_locks_and_reconcile(self) -> None:
+        self.assertEqual(to_alpaca_crypto_symbol("BTC/USDT"), "BTC/USD")
+        self.assertEqual(to_alpaca_position_symbol("ETH/USDT"), "ETHUSD")
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "alpaca.db")
+            await db.connect(1000.0)
+            bus = EventBus(db)
+            notifier = TelegramNotifier("", "")
+
+            # Live lock without LIVE_TRADING_CONFIRM=YES
+            with self.assertRaises(RuntimeError):
+                AlpacaBroker(db, bus, notifier, TradingMode.LIVE, "k", "s", "")
+
+            # Missing API key lock
+            with self.assertRaises(RuntimeError):
+                AlpacaBroker(db, bus, notifier, TradingMode.TESTNET, "", "", "")
+
+            ab = AlpacaBroker(db, bus, notifier, TradingMode.TESTNET, "pk", "ps", "")
+            self.assertEqual(ab.broker_label, "alpaca-paper")
+
+            paused_calls: list[tuple[bool, str]] = []
+
+            async def fake_pause(paused: bool, source: str) -> None:
+                paused_calls.append((paused, source))
+
+            async def fake_fetch(symbols: list[str]) -> ExchangeSnapshot:
+                return ExchangeSnapshot(
+                    free_quote_usd=100000.0,
+                    asset_totals={"USD": 100000.0},
+                    open_order_client_ids=[],
+                    open_order_symbols=[],
+                )
+
+            ab.fetch_exchange_state = fake_fetch  # type: ignore[method-assign]
+            rec = ExchangeReconciler(db, bus, ab, notifier, ["BTC/USDT"], fake_pause)
+            warnings = await rec.reconcile()
+            self.assertEqual(warnings, [])
+            self.assertEqual(paused_calls, [])
+            bal, _, _ = await db.get_account_state()
+            self.assertEqual(bal, 100000.0)
+
+            await ab.close()
+            await db.close()
 
 
 if __name__ == "__main__":
