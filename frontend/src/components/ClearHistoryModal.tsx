@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Trash2, X, Calendar } from "lucide-react";
 import { useBotStore } from "@/store/useBotStore";
 
@@ -30,6 +30,15 @@ export function ClearHistoryModal({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -96,17 +105,26 @@ export function ClearHistoryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#121826] p-5 shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="clear-history-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    >
+      <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#121826] p-5 shadow-2xl">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          <h2
+            id="clear-history-title"
+            className="flex items-center gap-2 text-sm font-semibold text-slate-100"
+          >
             <Trash2 className="h-4 w-4 text-rose-400" />
             清理歷史紀錄
-          </div>
+          </h2>
           <button
             type="button"
+            aria-label="關閉視窗"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
@@ -120,21 +138,21 @@ export function ClearHistoryModal({
           <button
             type="button"
             onClick={() => applyPreset("today")}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-300 hover:border-sky-500/60 hover:text-sky-200"
+            className="min-h-8 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 hover:border-sky-500/60 hover:text-sky-200"
           >
             今天
           </button>
           <button
             type="button"
             onClick={() => applyPreset("7d")}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-300 hover:border-sky-500/60 hover:text-sky-200"
+            className="min-h-8 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 hover:border-sky-500/60 hover:text-sky-200"
           >
             最近 7 天
           </button>
           <button
             type="button"
             onClick={() => applyPreset("all")}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-300 hover:border-rose-500/60 hover:text-rose-200"
+            className="min-h-8 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 hover:border-rose-500/60 hover:text-rose-200"
           >
             全部歷史
           </button>
@@ -149,7 +167,7 @@ export function ClearHistoryModal({
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 focus:border-sky-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100 focus:border-sky-500"
             />
           </label>
           <label className="block">
@@ -160,7 +178,7 @@ export function ClearHistoryModal({
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 focus:border-sky-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100 focus:border-sky-500"
             />
           </label>
         </div>
@@ -209,12 +227,12 @@ export function ClearHistoryModal({
         </div>
 
         {errorText && (
-          <p className="mt-3 rounded-lg bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
+          <p role="alert" className="mt-3 rounded-lg bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
             {errorText}
           </p>
         )}
         {feedback && (
-          <p className="mt-3 rounded-lg bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">
+          <p role="status" className="mt-3 rounded-lg bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">
             {feedback}
           </p>
         )}
@@ -223,7 +241,7 @@ export function ClearHistoryModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+            className="min-h-9 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
           >
             關閉
           </button>
@@ -231,7 +249,7 @@ export function ClearHistoryModal({
             type="button"
             disabled={submitting}
             onClick={() => void handleConfirm()}
-            className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+            className="flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {submitting ? "清理中..." : "確認刪除"}

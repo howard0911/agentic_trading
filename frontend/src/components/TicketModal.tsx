@@ -17,10 +17,10 @@ export function TicketModal() {
 
   return (
     <section className="space-y-3">
-      <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
         <ShieldCheck className="h-4 w-4" />
         待人工審核工單（借鏡 PumpDesk 安全閘門：{pendingTickets.length} 筆）
-      </div>
+      </h2>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <AnimatePresence>
@@ -31,22 +31,22 @@ export function TicketModal() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.25 }}
-              className="rounded-2xl border border-indigo-500/40 bg-indigo-950/25 p-4 shadow-lg shadow-indigo-950/40"
+              className="rounded-xl border border-indigo-500/40 bg-indigo-950/25 p-4 shadow-lg shadow-indigo-950/40"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="rounded bg-indigo-500/25 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">
+                    <span className="rounded bg-indigo-500/25 px-2 py-0.5 text-xs font-semibold text-indigo-200">
                       {ticket.market === "polymarket"
                         ? ticket.title.includes("Kalshi")
                           ? "Kalshi"
                           : "Polymarket"
                         : "CEX"}
                     </span>
-                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                      {ticket.side} ${ticket.size_usd.toFixed(0)}
+                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs font-semibold tabular-nums text-emerald-300">
+                      {ticket.side} ${ticket.size_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
                     </span>
-                    <span className="text-xs text-slate-400">
+                    <span className="text-xs tabular-nums text-slate-400">
                       信心 {Math.round(ticket.confidence * 100)}%
                     </span>
                   </div>
@@ -54,26 +54,26 @@ export function TicketModal() {
                     {ticket.title}
                   </h3>
                 </div>
-                <span className="font-mono text-[11px] text-slate-400">
+                <span className="font-mono text-xs text-slate-400">
                   {ticket.id}
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-center text-xs">
+              <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-center text-xs tabular-nums">
                 <div>
-                  <div className="text-[11px] text-rose-400">硬停損 (SL)</div>
+                  <div className="text-xs text-rose-400">硬停損 (SL)</div>
                   <div className="font-semibold text-rose-200">
                     {formatPrice(ticket.market, ticket.stop_loss)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-400">進場價</div>
+                  <div className="text-xs text-slate-400">進場價</div>
                   <div className="font-semibold text-slate-100">
                     {formatPrice(ticket.market, ticket.entry_price)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-emerald-400">停利 (TP)</div>
+                  <div className="text-xs text-emerald-400">停利 (TP)</div>
                   <div className="font-semibold text-emerald-200">
                     {formatPrice(ticket.market, ticket.take_profit)}
                   </div>

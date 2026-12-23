@@ -37,7 +37,7 @@ function formatTime(iso: string): string {
 
 export function LiveFeed({ events }: { events: FeedEvent[] }) {
   return (
-    <section className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#121826] p-4">
+    <section className="flex h-full flex-col rounded-xl border border-slate-800 bg-[#121826] p-4">
       <div className="mb-3 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -47,7 +47,7 @@ export function LiveFeed({ events }: { events: FeedEvent[] }) {
             每一步 Agent 判斷、辯論與風控攔截皆即時紀錄
           </p>
         </div>
-        <span className="text-xs text-slate-500">{events.length} 則</span>
+        <span className="text-xs tabular-nums text-slate-400">{events.length} 則</span>
       </div>
 
       <div className="max-h-[460px] flex-1 space-y-2 overflow-y-auto pr-1">
@@ -59,15 +59,15 @@ export function LiveFeed({ events }: { events: FeedEvent[] }) {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="rounded-xl border border-slate-800/80 bg-slate-900/70 px-3 py-2.5"
+              className="rounded-lg border border-slate-800/80 bg-slate-900/70 px-3 py-2.5"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span
                   className={`rounded border px-2 py-0.5 font-medium ${badgeClass(evt)}`}
                 >
                   [{evt.tag}]
                 </span>
-                <span className="font-mono text-slate-500">
+                <span className="font-mono tabular-nums text-slate-400">
                   {formatTime(evt.timestamp)}
                 </span>
               </div>

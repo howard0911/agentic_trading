@@ -9,6 +9,7 @@ export function ModeBanner() {
   const [clearOpen, setClearOpen] = useState(false);
   const {
     connected,
+    loading,
     mode,
     executionMode,
     paused,
@@ -17,8 +18,12 @@ export function ModeBanner() {
     triggerNow,
   } = useBotStore();
 
-  const modeBadge =
-    mode === "live"
+  const modeBadge = loading
+    ? {
+        label: "載入模式中...",
+        cls: "bg-slate-800 text-slate-300 border-slate-700",
+      }
+    : mode === "live"
       ? {
           label: "LIVE MONEY (實盤)",
           cls: "bg-red-500/20 text-red-300 border-red-500/50",
@@ -34,7 +39,7 @@ export function ModeBanner() {
         };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#0b0f17]/90 backdrop-blur-md">
+    <header className="z-30 border-b border-slate-800/80 bg-[#0b0f17]/95 backdrop-blur-md md:sticky md:top-0">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
@@ -57,11 +62,13 @@ export function ModeBanner() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs">
             <Radio
               className={`h-3.5 w-3.5 ${
-                connected ? "animate-pulse text-emerald-400" : "text-rose-400"
+                connected
+                  ? "animate-pulse motion-reduce:animate-none text-emerald-400"
+                  : "text-rose-400"
               }`}
             />
             <span className={connected ? "text-emerald-300" : "text-rose-300"}>
@@ -72,10 +79,11 @@ export function ModeBanner() {
           <div className="flex rounded-lg border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
             <button
               type="button"
+              aria-pressed={executionMode === "ticket"}
               onClick={() => void setExecutionMode("ticket")}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${
+              className={`flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 font-medium transition ${
                 executionMode === "ticket"
-                  ? "bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-500/40"
+                  ? "bg-sky-500/25 text-sky-200 ring-1 ring-sky-500/40"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -84,21 +92,22 @@ export function ModeBanner() {
             </button>
             <button
               type="button"
+              aria-pressed={executionMode === "auto"}
               onClick={() => void setExecutionMode("auto")}
-              className={`rounded-md px-2.5 py-1 font-medium transition ${
+              className={`min-h-8 rounded-md px-2.5 py-1.5 font-medium transition ${
                 executionMode === "auto"
                   ? "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-500/40"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              自動模擬盤
+              自動模式
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => setClearOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
+            className="flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
           >
             <Trash2 className="h-3.5 w-3.5" />
             清理歷史
@@ -108,7 +117,7 @@ export function ModeBanner() {
             type="button"
             disabled={paused}
             onClick={() => void triggerNow()}
-            className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex min-h-9 items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles className="h-3.5 w-3.5" />
             立即分析一次
@@ -117,7 +126,7 @@ export function ModeBanner() {
           <button
             type="button"
             onClick={() => void toggleKillSwitch()}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            className={`flex min-h-9 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
               paused
                 ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
                 : "bg-rose-600 text-white shadow-lg shadow-rose-600/20 hover:bg-rose-500"

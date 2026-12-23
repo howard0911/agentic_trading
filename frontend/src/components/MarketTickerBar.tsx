@@ -42,19 +42,19 @@ function PolymarketCard({
     : quote.question;
 
   return (
-    <div className="flex flex-col justify-between rounded-xl border border-purple-500/25 bg-slate-900/75 px-4 py-3">
+    <div className="flex flex-col justify-between rounded-lg border border-purple-500/25 bg-slate-900/75 px-4 py-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="mb-1 flex items-center gap-1.5">
-            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-xs font-semibold text-purple-300">
               {isKalshi ? "KALSHI" : "POLYMARKET"}
             </span>
-            <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+            <span className="inline-flex items-center gap-0.5 text-xs text-slate-400">
               <Clock className="h-3 w-3" />
               {formatExpiryShort(quote.end_date)}
             </span>
           </div>
-          <h3 className="line-clamp-2 text-xs font-semibold leading-snug text-slate-100">
+          <h3 className="line-clamp-2 min-h-[2.25rem] text-xs font-semibold leading-snug text-slate-100">
             {displayQuestion}
           </h3>
         </div>
@@ -63,9 +63,9 @@ function PolymarketCard({
           type="button"
           disabled={paused}
           onClick={() => onAnalyze(quote.market_id)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-[11px] font-medium text-purple-200 transition hover:bg-purple-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-purple-500/40 bg-purple-500/15 px-2.5 py-1.5 text-xs font-medium text-purple-200 transition hover:bg-purple-500/30 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <Sparkles className="h-3 w-3" />
+          <Sparkles className="h-3.5 w-3.5" />
           分析
         </button>
       </div>
@@ -81,13 +81,13 @@ function PolymarketCard({
         </div>
         <div className="flex h-2 w-full overflow-hidden rounded-full bg-rose-500/35">
           <div
-            className="h-full bg-emerald-400 transition-all duration-300"
-            style={{ width: `${yesPct}%` }}
+            className="h-full w-full origin-left bg-emerald-400 transition-transform duration-300"
+            style={{ transform: `scaleX(${Math.max(0.01, yesPct / 100)})` }}
           />
         </div>
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+      <div className="mt-2 flex items-center justify-between text-xs tabular-nums text-slate-400">
         <span>價差 ${quote.spread.toFixed(2)}</span>
         <span>24h 量 {formatCompactUsd(quote.volume_24h)}</span>
         <span>流動性 {formatCompactUsd(quote.liquidity)}</span>
@@ -132,12 +132,12 @@ function QuoteCard({
             : "rgba(30, 41, 59, 1)",
       }}
       transition={{ duration: 0.35 }}
-      className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/75 px-4 py-3"
+      className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-4 py-3"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-bold text-white">{quote.symbol}</span>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-400">
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs font-medium uppercase text-slate-400">
             {quote.exchange}
           </span>
         </div>
@@ -146,9 +146,9 @@ function QuoteCard({
           type="button"
           disabled={paused}
           onClick={() => onAnalyze(quote.symbol)}
-          className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex min-h-8 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <Sparkles className="h-3 w-3" />
+          <Sparkles className="h-3.5 w-3.5" />
           分析
         </button>
       </div>
@@ -187,7 +187,7 @@ function QuoteCard({
         </span>
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+      <div className="mt-2 flex items-center justify-between text-xs tabular-nums text-slate-400">
         <span>24h 低 ${quote.low_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
         <span>24h 高 ${quote.high_24h.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
       </div>
@@ -199,7 +199,7 @@ export function MarketTickerBar() {
   const { marketQuotes, polymarketQuotes, paused, triggerNow } = useBotStore();
 
   return (
-    <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#121826] p-4">
+    <section className="space-y-4 rounded-xl border border-slate-800 bg-[#121826] p-4">
       <div>
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -214,7 +214,7 @@ export function MarketTickerBar() {
         </div>
 
         {marketQuotes.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-800 py-5 text-center text-xs text-slate-500">
+          <div className="rounded-lg border border-dashed border-slate-800 py-5 text-center text-xs text-slate-400">
             正在連線交易所抓取即時行情...
           </div>
         ) : (
@@ -245,7 +245,7 @@ export function MarketTickerBar() {
         </div>
 
         {polymarketQuotes.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-800 py-4 text-center text-xs text-slate-500">
+          <div className="rounded-lg border border-dashed border-slate-800 py-4 text-center text-xs text-slate-400">
             正在載入高流動性活躍預測事件...
           </div>
         ) : (

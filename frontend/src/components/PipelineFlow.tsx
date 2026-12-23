@@ -61,14 +61,14 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>) {
 
   const dotStyles: Record<NodeStatus, string> = {
     idle: "bg-slate-600",
-    running: "bg-amber-400 animate-ping",
+    running: "bg-amber-400 animate-ping motion-reduce:animate-none",
     passed: "bg-emerald-400",
     blocked: "bg-rose-500",
   };
 
   return (
     <div
-      className={`w-40 cursor-pointer rounded-xl border px-3 py-2.5 transition-all ${
+      className={`w-40 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
         statusStyles[data.status]
       } ${data.selected ? "ring-2 ring-sky-400/80" : ""}`}
     >

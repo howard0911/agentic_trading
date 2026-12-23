@@ -29,7 +29,7 @@ function formatExpiryCountdown(expiresAt?: string | null): string | null {
 
 export function PositionCardList({ positions }: { positions: Position[] }) {
   return (
-    <section className="rounded-2xl border border-slate-800 bg-[#121826] p-4">
+    <section className="rounded-xl border border-slate-800 bg-[#121826] p-4">
       <div className="mb-3 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -45,8 +45,8 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
       </div>
 
       {positions.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-xs text-slate-500">
-          目前尚無持倉 — 等待核准待審工單，或切至「自動模擬盤」讓機器人自動開倉。
+        <div className="rounded-lg border border-dashed border-slate-800 py-10 text-center text-xs text-slate-400">
+          目前尚無持倉 — 等待核准待審工單，或切至「自動模式」讓機器人自動開倉。
         </div>
       ) : (
         <div className="space-y-3">
@@ -67,7 +67,7 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.96 }}
-                  className={`rounded-xl border p-4 transition-colors ${
+                  className={`rounded-lg border p-4 transition-colors ${
                     nearStop
                       ? "border-rose-500/70 bg-rose-950/20"
                       : "border-slate-800 bg-slate-900/70"
@@ -92,7 +92,7 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                         {pos.symbol}
                       </span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                        className={`rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums ${
                           pos.side === "YES"
                             ? "bg-emerald-500/20 text-emerald-300"
                             : pos.side === "NO"
@@ -100,15 +100,15 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                             : "bg-slate-800 text-slate-300"
                         }`}
                       >
-                        {pos.side} · ${pos.size_usd.toFixed(0)}
+                        {pos.side} · ${pos.size_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
                       </span>
                       {pos.market === "polymarket" && (
-                        <span className="rounded border border-purple-500/30 bg-purple-950/40 px-1.5 py-0.5 text-[10px] text-purple-200">
+                        <span className="rounded border border-purple-500/30 bg-purple-950/40 px-1.5 py-0.5 text-xs text-purple-200">
                           二元合約 $0.01–$0.99
                         </span>
                       )}
                       {pos.market === "polymarket" && formatExpiryCountdown(pos.expires_at) && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
+                        <span className="inline-flex items-center gap-1 text-xs text-amber-300">
                           <Clock className="h-3 w-3" />
                           {formatExpiryCountdown(pos.expires_at)}
                         </span>
@@ -120,8 +120,12 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                         isProfit ? "text-emerald-400" : "text-rose-400"
                       }`}
                     >
-                      {isProfit ? "+" : ""}${pos.pnl_usd.toFixed(2)} (
-                      {isProfit ? "+" : ""}
+                      {pos.pnl_usd < 0 ? "-" : "+"}$
+                      {Math.abs(pos.pnl_usd).toLocaleString("en-US", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      ({isProfit ? "+" : ""}
                       {pos.pnl_pct.toFixed(2)}%)
                     </div>
                   </div>
@@ -143,7 +147,7 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                       />
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
+                    <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
                       <span className="text-rose-400">
                         停損 {formatMarketPrice(pos, pos.stop_loss)}
                       </span>

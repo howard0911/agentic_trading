@@ -37,7 +37,7 @@ export function TradeHistory({ trades }: { trades: TradeRecord[] }) {
     filter === "ALL" ? trades : trades.filter((t) => t.action === filter);
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-[#121826] p-4">
+    <section className="rounded-xl border border-slate-800 bg-[#121826] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-sky-400" />
@@ -62,8 +62,9 @@ export function TradeHistory({ trades }: { trades: TradeRecord[] }) {
             <button
               key={key}
               type="button"
+              aria-pressed={filter === key}
               onClick={() => setFilter(key)}
-              className={`rounded-md px-2.5 py-1 font-medium transition ${
+              className={`min-h-8 rounded-md px-2.5 py-1.5 font-medium transition ${
                 filter === key
                   ? "bg-sky-500/25 text-sky-200 ring-1 ring-sky-500/40"
                   : "text-slate-400 hover:text-slate-200"
@@ -76,8 +77,8 @@ export function TradeHistory({ trades }: { trades: TradeRecord[] }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-800 py-8 text-center text-xs text-slate-500">
-          尚無成交紀錄 — 核准工單或切至「自動模擬盤」後，每筆開倉／平倉都會記錄在這裡。
+        <div className="rounded-lg border border-dashed border-slate-800 py-8 text-center text-xs text-slate-400">
+          尚無成交紀錄 — 核准工單或切至「自動模式」後，每筆開倉／平倉都會記錄在這裡。
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -108,23 +109,27 @@ export function TradeHistory({ trades }: { trades: TradeRecord[] }) {
                       transition={{ duration: 0.45 }}
                       className="hover:bg-slate-900/60"
                     >
-                      <td className="py-2.5 pr-3 font-mono text-slate-400">
+                      <td className="whitespace-nowrap py-2.5 pr-3 font-mono tabular-nums text-slate-400">
                         {formatExecutedTime(trade.executed_at)}
                       </td>
-                      <td className="py-2.5 pr-3">
+                      <td className="whitespace-nowrap py-2.5 pr-3">
                         <span
-                          className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                          className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${
                             trade.market === "polymarket"
                               ? "bg-purple-500/20 text-purple-300"
                               : "bg-sky-500/20 text-sky-300"
                           }`}
                         >
-                          {trade.market === "polymarket" ? "Polymarket" : "CEX"}
+                          {trade.market === "polymarket"
+                            ? trade.title.includes("Kalshi")
+                              ? "Kalshi"
+                              : "Polymarket"
+                            : "CEX"}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-3">
+                      <td className="whitespace-nowrap py-2.5 pr-3">
                         <span
-                          className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-semibold ${
                             isClose
                               ? "bg-amber-500/20 text-amber-300"
                               : "bg-emerald-500/20 text-emerald-300"
@@ -133,31 +138,35 @@ export function TradeHistory({ trades }: { trades: TradeRecord[] }) {
                           {isClose ? "平倉" : "開倉"}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-3">
+                      <td className="whitespace-nowrap py-2.5 pr-3">
                         <span className="font-semibold text-slate-100">
                           {trade.symbol}
                         </span>
-                        <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                        <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-300">
                           {trade.side}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-200">
+                      <td className="whitespace-nowrap py-2.5 pr-3 text-right font-mono tabular-nums text-slate-200">
                         {formatTradePrice(trade)}
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-200">
-                        ${trade.size_usd.toFixed(0)}
+                      <td className="whitespace-nowrap py-2.5 pr-3 text-right font-mono tabular-nums text-slate-200">
+                        ${trade.size_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-mono font-semibold tabular-nums">
+                      <td className="whitespace-nowrap py-2.5 pr-3 text-right font-mono font-semibold tabular-nums">
                         {trade.pnl_usd === null || trade.pnl_pct === null ? (
-                          <span className="text-slate-500">--</span>
+                          <span className="text-slate-400">--</span>
                         ) : (
                           <span
                             className={
                               isProfit ? "text-emerald-400" : "text-rose-400"
                             }
                           >
-                            {isProfit ? "+" : ""}${trade.pnl_usd.toFixed(2)} (
-                            {isProfit ? "+" : ""}
+                            {trade.pnl_usd < 0 ? "-" : "+"}$
+                            {Math.abs(trade.pnl_usd).toLocaleString("en-US", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{" "}
+                            ({isProfit ? "+" : ""}
                             {trade.pnl_pct.toFixed(1)}%)
                           </span>
                         )}
