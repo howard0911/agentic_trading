@@ -67,13 +67,14 @@ class PaperBroker(Broker):
             )
 
         kalshi_executed = False
+        kalshi_fill_count = 0.0
         if (
             order.market == MarketType.POLYMARKET
             and self._kalshi is not None
             and self._kalshi.can_trade
         ):
             ticker = order.symbol.removeprefix("PM-")
-            await self._kalshi.place_binary_order(
+            kalshi_resp = await self._kalshi.place_binary_order(
                 ticker=ticker,
                 side=order.side,
                 size_usd=order.size_usd,
@@ -81,6 +82,10 @@ class PaperBroker(Broker):
                 client_order_id=order.client_order_id,
             )
             kalshi_executed = True
+            try:
+                kalshi_fill_count = float(str(kalshi_resp.get("fill_count") or "0"))
+            except ValueError:
+                kalshi_fill_count = 0.0
 
         new_balance = round(balance - order.size_usd, 2)
         await self._db.update_balance(new_balance)
@@ -128,7 +133,10 @@ class PaperBroker(Broker):
         point = await self._db.record_equity(equity)
         if kalshi_executed and self._kalshi is not None:
             tag = self._kalshi.label
-            fill_verb = f"{tag}真實成交"
+            if kalshi_fill_count > 0:
+                fill_verb = f"{tag}真實成交 ({kalshi_fill_count:g} 口)"
+            else:
+                fill_verb = f"{tag}已掛單排隊（等待對手盤撮合）"
         elif order.market == MarketType.POLYMARKET:
             tag = "Polymarket 模擬"
             fill_verb = "模擬成交"

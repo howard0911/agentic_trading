@@ -222,6 +222,7 @@ class KalshiPlugin:
         events = resp.json().get("events") or []
         now = utc_now_iso()
 
+        live_book_candidates: list[PolymarketQuote] = []
         candidates: list[PolymarketQuote] = []
         fallback: list[PolymarketQuote] = []
         seen_events: set[str] = set()
@@ -246,6 +247,12 @@ class KalshiPlugin:
                     continue
 
                 title = str(item.get("title") or ev.get("title") or ticker).strip()
+                yes_bid = _parse_dollar_field(item, "yes_bid_dollars", "yes_bid")
+                yes_ask = _parse_dollar_field(item, "yes_ask_dollars", "yes_ask")
+                has_real_book = (
+                    (yes_bid is not None and 0.01 <= yes_bid <= 0.98)
+                    or (yes_ask is not None and 0.02 <= yes_ask <= 0.99)
+                )
                 yes_p, no_p, spread = self._extract_prices(item)
                 end_date = item.get("close_time") or item.get("expected_expiration_time")
                 hours_left = _compute_hours_to_expiry(str(end_date)) if end_date else None
@@ -273,16 +280,23 @@ class KalshiPlugin:
                     end_date=str(end_date) if end_date else None,
                     updated_at=now,
                 )
+                if has_real_book and 0.10 <= yes_p <= 0.90:
+                    live_book_candidates.append(quote)
+                    seen_events.add(ev_ticker)
+                    break
                 if 0.10 <= yes_p <= 0.90:
                     candidates.append(quote)
                     seen_events.add(ev_ticker)
                     break
                 fallback.append(quote)
 
+        live_book_candidates.sort(key=lambda q: (q.volume_24h, -q.spread), reverse=True)
         candidates.sort(key=lambda q: (q.volume_24h, -q.spread), reverse=True)
-        selected = candidates[:limit]
+        fallback.sort(key=lambda q: (q.volume_24h, -q.spread), reverse=True)
+        selected = live_book_candidates[:limit]
         if len(selected) < limit:
-            fallback.sort(key=lambda q: (q.volume_24h, -q.spread), reverse=True)
+            selected.extend(candidates[: limit - len(selected)])
+        if len(selected) < limit:
             selected.extend(fallback[: limit - len(selected)])
 
         self._quote_cache = {q.market_id: q for q in selected}
