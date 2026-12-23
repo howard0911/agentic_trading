@@ -168,13 +168,8 @@ class Database:
             )
         elif row["daily_llm_date"] is None:
             await self._conn.execute(
-                "UPDATE account_state SET initial_balance = ?, daily_llm_date = ? WHERE id = 1",
-                (initial_balance, today_utc),
-            )
-        else:
-            await self._conn.execute(
-                "UPDATE account_state SET initial_balance = ? WHERE id = 1",
-                (initial_balance,),
+                "UPDATE account_state SET daily_llm_date = ? WHERE id = 1",
+                (today_utc,),
             )
         await self._conn.commit()
 

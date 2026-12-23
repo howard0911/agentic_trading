@@ -516,9 +516,43 @@ async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
 
 @app.post("/api/history/delete", dependencies=[Depends(require_auth)])
 async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
-    """Delete selected trade, equity, and event history within an optional date range."""
+    """Delete selected history; in TESTNET with reset_account, also liquidate testnet positions and zero PnL."""
     if body.start_iso and body.end_iso and body.start_iso > body.end_iso:
         raise HTTPException(status_code=400, detail="開始時間不可晚於結束時間。")
+
+    reset_target_balance: float | None = settings.initial_balance
+    if body.reset_account:
+        if settings.trading_mode == TradingMode.LIVE:
+            raise HTTPException(
+                status_code=400,
+                detail="實盤模式禁止一鍵清倉重置，請於交易所手動平倉。",
+            )
+        if settings.trading_mode == TradingMode.TESTNET:
+            fresh_total_cash = 0.0
+            has_testnet_exchange = False
+            if isinstance(broker, AlpacaBroker):
+                has_testnet_exchange = True
+                try:
+                    _, alpaca_cash = await broker.liquidate_all_testnet_positions()
+                    fresh_total_cash += alpaca_cash
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"清空 Alpaca 測試網倉位失敗：{exc}",
+                    ) from exc
+            if kalshi_plugin is not None and kalshi_plugin.can_trade and kalshi_plugin.env == "demo":
+                has_testnet_exchange = True
+                try:
+                    _, kalshi_cash = await kalshi_plugin.cancel_all_demo_orders()
+                    fresh_total_cash += kalshi_cash
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"取消 Kalshi Demo 掛單失敗：{exc}",
+                    ) from exc
+            if has_testnet_exchange and fresh_total_cash > 0:
+                reset_target_balance = round(fresh_total_cash, 2)
+
     counts = await db.delete_history_range(
         start_iso=body.start_iso,
         end_iso=body.end_iso,
@@ -526,7 +560,7 @@ async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
         include_equity=body.include_equity,
         include_events=body.include_events,
         reset_account=body.reset_account,
-        reset_initial_balance=settings.initial_balance,
+        reset_initial_balance=reset_target_balance,
     )
     return {"status": "deleted", **counts}
 

@@ -257,6 +257,25 @@ class AlpacaBroker(PaperBroker):
 
         return await super().close_position(position_id, real_exit_price, reason)
 
+    async def liquidate_all_testnet_positions(self) -> tuple[int, float]:
+        """Close all open positions and cancel open orders on Alpaca Paper (TESTNET only)."""
+        if self._trading_mode != TradingMode.TESTNET:
+            raise RuntimeError(
+                "Safety lock: liquidate_all_testnet_positions is strictly forbidden outside TESTNET."
+            )
+        resp = await self._client.delete("/positions", params={"cancel_orders": "true"})
+        if resp.status_code not in (200, 204, 207):
+            raise RuntimeError(
+                f"Alpaca liquidate all failed HTTP {resp.status_code}: {resp.text[:240]}"
+            )
+        closed_items = resp.json() if resp.status_code != 204 and resp.text.strip() else []
+        closed_count = len(closed_items) if isinstance(closed_items, list) else 0
+        await asyncio.sleep(1.2)
+        acct_resp = await self._client.get("/account")
+        acct_resp.raise_for_status()
+        fresh_cash = round(float(acct_resp.json().get("cash") or 0.0), 2)
+        return closed_count, fresh_cash
+
     async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
         """Fetch real open Alpaca crypto positions formatted for local SQLite sync."""
         resp = await self._client.get("/positions")

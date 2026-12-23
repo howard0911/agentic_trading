@@ -400,6 +400,35 @@ class KalshiPlugin:
             logger.debug("Kalshi resting orders lookup skipped", extra={"error": str(exc)})
             return set()
 
+    async def cancel_all_demo_orders(self) -> tuple[int, float]:
+        """Cancel all resting orders on Kalshi Demo (strictly forbidden on live)."""
+        if self._env != "demo":
+            raise RuntimeError(
+                "Safety lock: cancel_all_demo_orders is strictly forbidden on Kalshi Live."
+            )
+        if not self.can_trade:
+            return 0, 0.0
+        list_path = f"{KALSHI_API_PREFIX}/portfolio/orders"
+        resp = await self._client.get(
+            list_path,
+            headers=self._auth_headers("GET", list_path),
+            params={"status": "resting"},
+        )
+        canceled = 0
+        if resp.status_code == 200:
+            for item in resp.json().get("orders") or []:
+                order_id = str(item.get("order_id") or "").strip()
+                if not order_id:
+                    continue
+                del_path = f"{KALSHI_API_PREFIX}/portfolio/events/orders/{order_id}"
+                del_resp = await self._client.delete(
+                    del_path, headers=self._auth_headers("DELETE", del_path)
+                )
+                if del_resp.status_code < 400:
+                    canceled += 1
+        fresh_cash = await self.fetch_balance_usd()
+        return canceled, fresh_cash
+
     async def fetch_recent_sell_fills(self, limit: int = 20) -> list[TradeRecord]:
         """Fetch recent Kalshi sell fills as idempotent CLOSE TradeRecords."""
         if not self.can_trade:

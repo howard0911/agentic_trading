@@ -219,7 +219,9 @@ export function ClearHistoryModal({
                 onChange={(e) => setResetAccount(e.target.checked)}
                 className="h-4 w-4 accent-amber-500"
               />
-              <span>同時重置帳戶（清空舊持倉／工單並歸回初始餘額）</span>
+              <span>
+                同時重置帳戶（測試網模式會一併清空 Alpaca／Kalshi 模擬倉位與掛單，以目前真實餘額作為基準、損益歸 $0）
+              </span>
             </label>
           </div>
         </div>
