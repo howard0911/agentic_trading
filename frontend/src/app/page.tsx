@@ -10,14 +10,21 @@ import { TicketModal } from "@/components/TicketModal";
 import { PositionCardList } from "@/components/PositionCard";
 import { LiveFeed } from "@/components/LiveFeed";
 import { TradeHistory } from "@/components/TradeHistory";
+import { LoginGate } from "@/components/LoginGate";
 
 export default function DashboardPage() {
-  const { connectWs, positions, events, tradeHistory, error } = useBotStore();
+  const { connectWs, positions, events, tradeHistory, error, authRequired, authToken } =
+    useBotStore();
 
   useEffect(() => {
+    if (authRequired) return;
     const disconnect = connectWs();
     return () => disconnect();
-  }, [connectWs]);
+  }, [connectWs, authRequired, authToken]);
+
+  if (authRequired) {
+    return <LoginGate />;
+  }
 
   return (
     <div className="min-h-screen bg-[#0b0f17] pb-12">

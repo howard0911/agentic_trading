@@ -154,6 +154,7 @@ class PolymarketPlugin:
             return []
 
         quotes: list[PolymarketQuote] = []
+        fresh_cache: dict[str, PolymarketQuote] = {}
         now = utc_now_iso()
 
         for item in raw_markets:
@@ -214,10 +215,35 @@ class PolymarketPlugin:
                 end_date=str(end_date) if end_date else None,
                 updated_at=now,
             )
-            self._quote_cache[market_id] = quote
+            fresh_cache[market_id] = quote
             quotes.append(quote)
 
+        self._quote_cache = fresh_cache
         return quotes
+
+    async def fetch_market_prices(self, market_id: str) -> tuple[float, float]:
+        """Fetch live (yes_price, no_price) for a single market without news RSS."""
+        quote = self._quote_cache.get(market_id)
+        yes_token_id = quote.yes_token_id if quote is not None else ""
+        fallback_yes = quote.yes_price if quote is not None else 0.5
+
+        if not yes_token_id:
+            resp = await self._client.get(f"{GAMMA_API_BASE}/markets/{market_id}")
+            resp.raise_for_status()
+            item = resp.json()
+            prices_raw = _parse_json_list(item.get("outcomePrices"))
+            token_ids = _parse_json_list(item.get("clobTokenIds"))
+            if len(prices_raw) < 2 or len(token_ids) < 2:
+                raise ValueError(f"Market {market_id} is not a valid binary YES/NO market.")
+            fallback_yes = float(prices_raw[0])
+            yes_token_id = token_ids[0]
+
+        clob_mid, _ = await self._fetch_clob_yes_book(yes_token_id)
+        yes_price = round(
+            max(0.01, min(0.99, clob_mid if clob_mid is not None else fallback_yes)), 4
+        )
+        no_price = round(max(0.01, min(0.99, 1.0 - yes_price)), 4)
+        return yes_price, no_price
 
     async def fetch_news_headlines(self, question: str, limit: int) -> list[str]:
         """Fetch recent news headlines via free Google News RSS for Superforecasting context."""

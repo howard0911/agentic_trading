@@ -114,7 +114,15 @@ cd frontend
 npm install
 npm run dev
 ```
-打開瀏覽器前往 **http://localhost:3000** 即可開始使用。
+打開瀏覽器前往 **http://localhost:3000** 即可開始使用。完整新手操作教學請參考 [小白使用說明書（USER_GUIDE.md）](./USER_GUIDE.md)。
+
+### 5. 24/7 雲端 VPS 部署（Docker + Caddy 自動 HTTPS）
+```bash
+# 上線至公網 VPS 前，請先在 backend/.env 設定 DASHBOARD_PASSWORD 與 AUTH_SECRET
+DOMAIN=trade.yourdomain.com docker compose up -d --build
+```
+- `Caddyfile` 會自動申請 Let's Encrypt HTTPS 憑證並反向代理 `/api/*`、`/ws` 與前端頁面。
+- 建議在 VPS crontab 加入每日熱備份：`python backend/scripts/backup_sqlite.py --db ./backend/var/trading_desk.db --out ./backend/var/backups`。
 
 ---
 
@@ -126,7 +134,7 @@ npm run dev
 - [x] **Phase 1**：Mock 驅動的完整多 Agent 視覺化控制台與工單閉環
 - [x] **Phase 2**：接入 Binance.US 真實行情、Groq/Gemini 多 Agent 管線、純 Python 熔斷器與 Telegram 雙向指令
 - [x] **Phase 3**：外掛 Polymarket 預測市場（Gamma/CLOB 免費公開行情 + Google News Superforecasting 勝率分析 + 雙市場統一風控）
-- [ ] **Phase 4**：24/7 全自動實盤上線（`LiveBroker`、交易所原生硬停損、開機斷線對帳、登入驗證與 Docker VPS 部署）
+- [x] **Phase 4（核心與部署基礎設施）**：`LiveBroker`（含 CEX 原生硬停損）、`ExchangeReconciler` 開機對帳、儀表板密碼登入、Docker + Caddy HTTPS、SQLite 熱備份與安全自動化測試（*營運階段：7 天 Testnet → 微額實盤待執行*）
 
 ---
 

@@ -125,19 +125,19 @@ small_auto_trade/
 
 ---
 
-### Phase 4：24/7 全自動實盤上線與雲端部署（預估 4～6 天）
+### Phase 4：24/7 全自動實盤上線與雲端部署（預估 4～6 天）✅ 程式與部署基礎設施已完成
 **目標**：把驗證通過的系統升級為 **24/7 雲端常駐、具備完整防爆倉與對帳能力的真實市場自動交易系統**。
 - **任務清單**：
-  - [ ] 實作 `core/live_broker.py`：
-    - CEX 實盤下單（強制帶唯一 `clientOrderId` 冪等鍵）＋ **成交後立即掛出交易所原生 Stop-Loss / Take-Profit 訂單**。
-    - Polymarket 實盤下單（獨立專用熱錢包私鑰、Polygon USDC.e 授權檢查與 POL Gas 餘額監控告警）。
-  - [ ] 實作 `core/reconciler.py`：**開機與斷線重連自動對帳**，將交易所真實持倉、未成交掛單與餘額同步回本地 SQLite，若發現異常孤兒單立即發送 Telegram 告警並暫停開新倉。
-  - [ ] 補上儀表板安全保護：FastAPI + Next.js 加入登入密碼驗證（Bearer Token / Basic Auth）與 HTTPS 反向代理（Caddy / Nginx）。
-  - [ ] 撰寫 `backend/Dockerfile` 與 `docker-compose.yml`，部署至 24/7 Linux VPS（設定 `restart: unless-stopped` 與定期 SQLite 備份）。
-  - [ ] 執行 **階梯式實盤上線（Gradual Rollout）**：
+  - [x] 實作 `core/live_broker.py`：
+    - CEX 實盤／Testnet 下單（強制帶唯一 `clientOrderId` 冪等鍵、`LIVE_TRADING_CONFIRM=YES` 雙重保險鎖）＋ **成交後立即掛出交易所原生 Stop-Loss 保護單（失敗立即市價平倉並發 Telegram 緊急告警）**。
+    - Polymarket 實盤隔離鎖（預設 `POLYMARKET_LIVE_ENABLED=false`，避免未經合規與熱錢包設定前誤下實盤）。
+  - [x] 實作 `core/reconciler.py`：**開機與手動（`POST /api/reconcile`）自動對帳**，比對交易所真實餘額與掛單，若發現孤兒單或持倉不同步立即發送 Telegram 告警並自動啟動 Kill Switch 暫停開新倉。
+  - [x] 補上儀表板安全保護：FastAPI（`core/auth.py` HMAC-SHA256 Bearer Token + WS `4401`）與 Next.js（`LoginGate.tsx`）登入驗證，搭配 `Caddyfile` 自動 HTTPS 反向代理。
+  - [x] 撰寫 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.yml`（`restart: unless-stopped`）與 `backend/scripts/backup_sqlite.py`（SQLite 線上熱備份）及自動化安全測試 `backend/tests/test_phase4_safety.py`。
+  - [ ] 執行 **階梯式實盤上線（Gradual Rollout，營運階段）**：
     1. **Testnet 全自動跑滿 7 天**（驗證真實 API 下單、原生停損單與重啟對帳零失誤）。
     2. **CEX 微額實盤（先開 Ticket Mode 人工核准跑 3 天 → 切 Auto Mode 24/7 全自動跑 14 天）**，API Key 嚴禁提現並綁定 VPS IP 白名單。
-    3. **確認 CEX 穩定獲利且大於手續費 + LLM 成本後，再開啟 Polymarket 小額全自動實盤**。
+    3. **確認 CEX 穩定獲利且大於手續費 + LLM 成本後，再評估 Polymarket 合規實盤**。
 - **驗收標準（DoD）**：
   - 在 VPS 拔掉網路／重啟容器模擬斷線，系統自動恢復、對帳無重複下單、交易所硬停損仍有效，且 Telegram 即時回報狀態。
 

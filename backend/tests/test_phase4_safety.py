@@ -1,0 +1,171 @@
+"""Automated safety test suite covering Phase 3 & Phase 4 critical invariants."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from adapters.models import (
+    MarketType,
+    OrderRequest,
+    Position,
+    PositionStatus,
+    TradeSide,
+    TradingMode,
+    utc_now_iso,
+)
+from adapters.polymarket_plugin import (
+    PolymarketMarketSnapshot,
+    _compute_hours_to_expiry,
+    _parse_json_list,
+)
+from agents.trigger import evaluate_polymarket_trigger
+from core.auth import issue_token, verify_password, verify_token
+from core.database import Database
+from core.event_bus import EventBus
+from core.live_broker import ExchangeSnapshot, LiveBroker
+from core.notifier import TelegramNotifier
+from core.reconciler import ExchangeReconciler
+from core.risk_manager import RiskConfig, evaluate_trade_risk
+from scripts.backup_sqlite import backup_sqlite
+
+
+class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
+    def test_polymarket_parsers_and_trigger(self) -> None:
+        self.assertEqual(_parse_json_list('["Yes", "No"]'), ["Yes", "No"])
+        self.assertEqual(_parse_json_list("invalid-json"), [])
+        self.assertIsNone(_compute_hours_to_expiry(None))
+
+        illiquid = PolymarketMarketSnapshot(
+            market_id="1",
+            slug="test",
+            question="Will X happen?",
+            yes_token_id="y",
+            no_token_id="n",
+            yes_price=0.52,
+            no_price=0.48,
+            spread=0.01,
+            volume_24h=5000.0,
+            liquidity=2000.0,
+            end_date=None,
+            hours_to_expiry=48.0,
+            news_headlines=[],
+            updated_at=utc_now_iso(),
+        )
+        res = evaluate_polymarket_trigger(illiquid, min_liquidity_usd=10000.0, force=False)
+        self.assertFalse(res.should_wake_llm)
+        forced = evaluate_polymarket_trigger(illiquid, min_liquidity_usd=10000.0, force=True)
+        self.assertTrue(forced.should_wake_llm)
+
+    def test_dual_market_exposure_and_binary_bounds(self) -> None:
+        cfg = RiskConfig(10.0, 50.0, 5.0, 2.0, 3)
+
+        bad_tp = evaluate_trade_risk(
+            MarketType.POLYMARKET, "PM-1", 50.0, 0.55, 0.40, 1.05, 5.0,
+            1000.0, 1000.0, 1000.0, 0.0, 0, [], cfg,
+        )
+        self.assertFalse(bad_tp.approved)
+
+        open_cex = [
+            Position(
+                id="p1", client_order_id="c1", market=MarketType.CEX, symbol="BTC/USDT",
+                title="BTC", side=TradeSide.BUY, entry_price=100.0, current_price=100.0,
+                size_usd=460.0, stop_loss=90.0, take_profit=120.0, pnl_usd=0.0, pnl_pct=0.0,
+                status=PositionStatus.OPEN, opened_at=utc_now_iso(), closed_at=None, expires_at=None,
+            )
+        ]
+        blocked_exp = evaluate_trade_risk(
+            MarketType.POLYMARKET, "PM-2", 50.0, 0.55, 0.40, 0.75, 5.0,
+            540.0, 1000.0, 1000.0, 0.0, 0, open_cex, cfg,
+        )
+        self.assertFalse(blocked_exp.approved)
+
+    async def test_daily_llm_cost_rollover_and_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "desk.db"
+            db = Database(db_path)
+            await db.connect(1000.0)
+            await db.add_llm_cost(1.80)
+            _, _, before = await db.get_account_state()
+            self.assertAlmostEqual(before, 1.80, places=2)
+
+            conn = db._require_conn()
+            await conn.execute(
+                "UPDATE account_state SET daily_llm_date = ? WHERE id = 1",
+                ("2020-01-01",),
+            )
+            await conn.commit()
+
+            _, _, after = await db.get_account_state()
+            self.assertEqual(after, 0.0)
+
+            backup_file = backup_sqlite(db_path, Path(td) / "backups", keep_last=5)
+            self.assertTrue(backup_file.exists())
+            self.assertGreater(backup_file.stat().st_size, 0)
+            await db.close()
+
+    async def test_live_broker_locks_and_reconciler_orphan_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "live.db")
+            await db.connect(1000.0)
+            bus = EventBus(db)
+            notifier = TelegramNotifier("", "")
+
+            with self.assertRaises(RuntimeError):
+                LiveBroker(db, bus, notifier, TradingMode.LIVE, "binanceus", "k", "s", "", False, "")
+
+            with self.assertRaises(RuntimeError):
+                LiveBroker(db, bus, notifier, TradingMode.TESTNET, "binanceus", "", "", "", False, "")
+
+            lb = LiveBroker(
+                db, bus, notifier, TradingMode.TESTNET, "binanceus", "k", "s", "", False, ""
+            )
+            with self.assertRaises(RuntimeError):
+                await lb.place_order(
+                    OrderRequest(
+                        client_order_id="ord_pm", market=MarketType.POLYMARKET, symbol="PM-1",
+                        title="PM", side=TradeSide.YES, entry_price=0.5, size_usd=20.0,
+                        stop_loss=0.35, take_profit=0.75, reason="test", expires_at=None,
+                    )
+                )
+
+            paused_calls: list[tuple[bool, str]] = []
+
+            async def fake_pause(paused: bool, source: str) -> None:
+                paused_calls.append((paused, source))
+
+            async def fake_fetch(symbols: list[str]) -> ExchangeSnapshot:
+                return ExchangeSnapshot(
+                    free_quote_usd=920.0,
+                    asset_totals={"USDT": 920.0},
+                    open_order_client_ids=["ord_orphan_sl"],
+                    open_order_symbols=["BTC/USDT"],
+                )
+
+            lb.fetch_exchange_state = fake_fetch  # type: ignore[method-assign]
+            reconciler = ExchangeReconciler(db, bus, lb, notifier, ["BTC/USDT"], fake_pause)
+            warnings = await reconciler.reconcile()
+            self.assertEqual(len(warnings), 1)
+            self.assertEqual(paused_calls, [(True, "Reconciler 對帳異常")])
+            bal, _, _ = await db.get_account_state()
+            self.assertEqual(bal, 920.0)
+
+            await lb.close()
+            await db.close()
+
+    def test_hmac_dashboard_auth(self) -> None:
+        secret = "test-secret-key"
+        self.assertTrue(verify_password("mypass", "mypass"))
+        self.assertFalse(verify_password("wrong", "mypass"))
+
+        valid_token = issue_token(secret, ttl_seconds=60)
+        self.assertTrue(verify_token(valid_token, secret))
+        self.assertFalse(verify_token(valid_token, "other-secret"))
+
+        expired_token = issue_token(secret, ttl_seconds=-10)
+        self.assertFalse(verify_token(expired_token, secret))
+
+
+if __name__ == "__main__":
+    unittest.main()

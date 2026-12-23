@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,11 +32,14 @@ from agents.llm_client import (
     TieredLlmClient,
 )
 from agents.orchestrator import LiveCexOrchestrator
+from core.auth import issue_token, verify_password, verify_token
 from core.database import Database
 from core.event_bus import EventBus
+from core.live_broker import LiveBroker
 from core.notifier import TelegramNotifier
 from core.paper_broker import PaperBroker
-from core.risk_manager import RiskConfig
+from core.reconciler import ExchangeReconciler
+from core.risk_manager import RiskConfig, evaluate_trade_risk
 from mock_runner import MockMultiAgentRunner
 
 
@@ -46,7 +50,12 @@ class Settings(BaseSettings):
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
     cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
+    cex_api_key: str = ""
+    cex_api_secret: str = ""
+    live_trading_confirm: str = ""
     polymarket_enabled: bool = True
+    polymarket_live_enabled: bool = False
+    polymarket_private_key: str = ""
     polymarket_top_limit: int = 3
     polymarket_min_liquidity: float = 10000.0
     groq_api_key: str = ""
@@ -62,15 +71,33 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     db_path: str = "./var/trading_desk.db"
     frontend_origin: str = "http://localhost:3000"
+    dashboard_password: str = ""
+    auth_secret: str = ""
 
 
 settings = Settings()
+ACTIVE_AUTH_SECRET = settings.auth_secret.strip() or secrets.token_hex(32)
 STARTED_AT = utc_now_iso()
 STARTED_MONOTONIC = time.monotonic()
 db = Database(Path(settings.db_path))
 bus = EventBus(db)
-broker = PaperBroker(db, bus)
 notifier = TelegramNotifier(settings.telegram_bot_token, settings.telegram_chat_id)
+broker: PaperBroker
+if settings.trading_mode in (TradingMode.TESTNET, TradingMode.LIVE):
+    broker = LiveBroker(
+        db=db,
+        bus=bus,
+        notifier=notifier,
+        trading_mode=settings.trading_mode,
+        exchange_id=settings.cex_exchange,
+        api_key=settings.cex_api_key,
+        api_secret=settings.cex_api_secret,
+        live_trading_confirm=settings.live_trading_confirm,
+        polymarket_live_enabled=settings.polymarket_live_enabled,
+        polymarket_private_key=settings.polymarket_private_key,
+    )
+else:
+    broker = PaperBroker(db, bus)
 groq_client = GroqStructuredClient(settings.groq_api_key, settings.groq_model)
 gemini_client = GeminiStructuredClient(settings.gemini_api_key, settings.gemini_model)
 llm_client = TieredLlmClient(groq=groq_client, gemini=gemini_client)
@@ -176,9 +203,20 @@ async def _handle_tg_help() -> str:
     )
 
 
+reconciler = ExchangeReconciler(
+    db=db,
+    bus=bus,
+    broker=broker,
+    notifier=notifier,
+    symbols=symbols,
+    pause_callback=_set_kill_switch_state,
+)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await db.connect(settings.initial_balance)
+    await reconciler.reconcile()
     runner.start()
     notifier.start_command_polling(
         {
@@ -193,6 +231,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     finally:
         await notifier.stop_command_polling()
         await runner.stop()
+        if isinstance(broker, LiveBroker):
+            await broker.close()
         await db.close()
 
 
@@ -205,6 +245,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class LoginRequest(BaseModel):
+    password: str
 
 
 class KillSwitchRequest(BaseModel):
@@ -229,6 +273,28 @@ class DeleteHistoryRequest(BaseModel):
     reset_account: bool = False
 
 
+def require_auth(authorization: str | None = Header(default=None)) -> None:
+    """Enforce Bearer token auth on /api/* when DASHBOARD_PASSWORD is set."""
+    if not settings.dashboard_password.strip():
+        return
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="請先登入儀表板。")
+    token = authorization.removeprefix("Bearer ").strip()
+    if not verify_token(token, ACTIVE_AUTH_SECRET):
+        raise HTTPException(status_code=401, detail="登入憑證無效或已過期，請重新登入。")
+
+
+@app.post("/api/auth/login")
+async def login(body: LoginRequest) -> dict[str, object]:
+    """Exchange DASHBOARD_PASSWORD for a 7-day HMAC Bearer token."""
+    expected = settings.dashboard_password.strip()
+    if not expected:
+        return {"auth_required": False, "token": ""}
+    if not verify_password(body.password, expected):
+        raise HTTPException(status_code=401, detail="密碼錯誤，請重試。")
+    return {"auth_required": True, "token": issue_token(ACTIVE_AUTH_SECRET, 86400 * 7)}
+
+
 @app.get("/health")
 async def health() -> dict[str, object]:
     db_file = Path(settings.db_path)
@@ -237,10 +303,14 @@ async def health() -> dict[str, object]:
     return {
         "status": "ok",
         "mode": settings.trading_mode.value,
+        "broker_type": "live" if isinstance(broker, LiveBroker) else "paper",
+        "auth_enabled": bool(settings.dashboard_password.strip()),
         "engine_mode": settings.engine_mode,
         "cex_exchange": settings.cex_exchange,
         "polymarket_enabled": settings.polymarket_enabled,
+        "polymarket_live_enabled": settings.polymarket_live_enabled,
         "polymarket_markets": len(getattr(runner, "polymarket_quotes", {})),
+        "reconcile_warnings": reconciler.last_warnings,
         "llm_order": ["groq", "gemini"],
         "groq_ready": llm_client.groq_enabled,
         "groq_model": settings.groq_model,
@@ -258,7 +328,7 @@ async def health() -> dict[str, object]:
     }
 
 
-@app.get("/api/snapshot", response_model=SnapshotResponse)
+@app.get("/api/snapshot", response_model=SnapshotResponse, dependencies=[Depends(require_auth)])
 async def get_snapshot() -> SnapshotResponse:
     balance, initial_balance, daily_llm_cost = await db.get_account_state()
     positions = await broker.list_open_positions()
@@ -291,7 +361,14 @@ async def get_snapshot() -> SnapshotResponse:
     )
 
 
-@app.post("/api/trigger-now")
+@app.post("/api/reconcile", dependencies=[Depends(require_auth)])
+async def run_reconcile() -> dict[str, object]:
+    """Manually trigger exchange-vs-SQLite state reconciliation."""
+    warnings = await reconciler.reconcile()
+    return {"status": "warnings" if warnings else "clean", "warnings": warnings}
+
+
+@app.post("/api/trigger-now", dependencies=[Depends(require_auth)])
 async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
     """Run one immediate real-market multi-agent analysis cycle without waiting for the timer."""
     if runner.paused:
@@ -300,6 +377,8 @@ async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
         return {"status": "mock_mode_active"}
     target = body.symbol if body is not None else None
     market = body.market if body is not None else MarketType.CEX
+    if market == MarketType.POLYMARKET and not settings.polymarket_enabled:
+        raise HTTPException(status_code=400, detail="Polymarket 插件目前未啟用。")
     asyncio.create_task(runner.trigger_now(target, market))
     return {
         "status": "triggered",
@@ -309,7 +388,7 @@ async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
     }
 
 
-@app.post("/api/history/delete")
+@app.post("/api/history/delete", dependencies=[Depends(require_auth)])
 async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
     """Delete selected trade, equity, and event history within an optional date range."""
     if body.start_iso and body.end_iso and body.start_iso > body.end_iso:
@@ -325,8 +404,49 @@ async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
     return {"status": "deleted", **counts}
 
 
-@app.post("/api/tickets/{ticket_id}/approve")
+@app.post("/api/tickets/{ticket_id}/approve", dependencies=[Depends(require_auth)])
 async def approve_ticket(ticket_id: str) -> dict[str, object]:
+    ticket = await db.get_ticket(ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail=f"Ticket not found: {ticket_id}")
+
+    balance, initial_balance, daily_llm_cost = await db.get_account_state()
+    equity = await broker.compute_equity()
+    open_positions = await broker.list_open_positions()
+    risk = evaluate_trade_risk(
+        market=ticket.market,
+        symbol=ticket.symbol,
+        size_usd=ticket.size_usd,
+        entry_price=ticket.entry_price,
+        stop_loss=ticket.stop_loss,
+        take_profit=ticket.take_profit,
+        min_notional_usd=5.0 if ticket.market == MarketType.POLYMARKET else 1.0,
+        balance_usd=balance,
+        equity_usd=equity,
+        initial_balance_usd=initial_balance,
+        daily_llm_cost_usd=daily_llm_cost,
+        consecutive_api_errors=int(getattr(runner, "_consecutive_api_errors", 0)),
+        open_positions=open_positions,
+        config=risk_config,
+    )
+    if not risk.approved:
+        await bus.emit(
+            FeedEvent(
+                id=new_id("evt"),
+                timestamp=utc_now_iso(),
+                type="STEP_BLOCKED",
+                market=ticket.market,
+                tag="風控複檢攔截",
+                message=f"核准工單 {ticket_id} 被攔截：{risk.reason}",
+                node_id="risk",
+                status=None,
+                token_cost=0.0,
+                data={},
+            ),
+            persist=True,
+        )
+        raise HTTPException(status_code=400, detail=risk.reason)
+
     try:
         position = await broker.approve_ticket(ticket_id)
     except KeyError as exc:
@@ -339,7 +459,7 @@ async def approve_ticket(ticket_id: str) -> dict[str, object]:
     return {"status": "approved", "position": position.model_dump()}
 
 
-@app.post("/api/tickets/{ticket_id}/reject")
+@app.post("/api/tickets/{ticket_id}/reject", dependencies=[Depends(require_auth)])
 async def reject_ticket(ticket_id: str) -> dict[str, object]:
     try:
         ticket = await broker.reject_ticket(ticket_id)
@@ -350,7 +470,7 @@ async def reject_ticket(ticket_id: str) -> dict[str, object]:
     return {"status": "rejected", "ticket": ticket.model_dump()}
 
 
-@app.post("/api/kill-switch")
+@app.post("/api/kill-switch", dependencies=[Depends(require_auth)])
 async def toggle_kill_switch(body: KillSwitchRequest) -> dict[str, object]:
     await _set_kill_switch_state(body.paused, "Web UI")
     msg = (
@@ -362,7 +482,7 @@ async def toggle_kill_switch(body: KillSwitchRequest) -> dict[str, object]:
     return {"paused": runner.paused}
 
 
-@app.post("/api/execution-mode")
+@app.post("/api/execution-mode", dependencies=[Depends(require_auth)])
 async def set_execution_mode(body: ExecutionModeRequest) -> dict[str, object]:
     runner.execution_mode = body.execution_mode
     label = "工單人工核准模式" if body.execution_mode == ExecutionMode.TICKET else "自動模擬盤模式"
@@ -388,7 +508,13 @@ async def set_execution_mode(body: ExecutionModeRequest) -> dict[str, object]:
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket) -> None:
+async def websocket_endpoint(
+    websocket: WebSocket,
+    token: str | None = Query(default=None),
+) -> None:
+    if settings.dashboard_password.strip() and not verify_token(token or "", ACTIVE_AUTH_SECRET):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
     await websocket.accept()
     try:
         async for event in bus.subscribe():

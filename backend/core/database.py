@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 
@@ -41,7 +42,8 @@ class Database:
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 balance REAL NOT NULL,
                 initial_balance REAL NOT NULL,
-                daily_llm_cost REAL NOT NULL
+                daily_llm_cost REAL NOT NULL,
+                daily_llm_date TEXT
             );
 
             CREATE TABLE IF NOT EXISTS positions (
@@ -136,19 +138,26 @@ class Database:
             );
             """
         )
+        await self._ensure_column("account_state", "daily_llm_date", "TEXT")
         await self._ensure_column("positions", "expires_at", "TEXT")
         await self._ensure_column("tickets", "expires_at", "TEXT")
 
-        cursor = await self._conn.execute("SELECT id FROM account_state WHERE id = 1")
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        cursor = await self._conn.execute("SELECT id, daily_llm_date FROM account_state WHERE id = 1")
         row = await cursor.fetchone()
         if row is None:
             await self._conn.execute(
-                "INSERT INTO account_state (id, balance, initial_balance, daily_llm_cost) VALUES (1, ?, ?, 0.0)",
-                (initial_balance, initial_balance),
+                "INSERT INTO account_state (id, balance, initial_balance, daily_llm_cost, daily_llm_date) VALUES (1, ?, ?, 0.0, ?)",
+                (initial_balance, initial_balance, today_utc),
             )
             await self._conn.execute(
                 "INSERT INTO equity_points (timestamp, equity) VALUES (?, ?)",
                 (utc_now_iso(), initial_balance),
+            )
+        elif row["daily_llm_date"] is None:
+            await self._conn.execute(
+                "UPDATE account_state SET daily_llm_date = ? WHERE id = 1",
+                (today_utc,),
             )
         await self._conn.commit()
 
@@ -172,15 +181,24 @@ class Database:
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
 
     async def get_account_state(self) -> tuple[float, float, float]:
-        """Return (balance, initial_balance, daily_llm_cost)."""
+        """Return (balance, initial_balance, daily_llm_cost), auto-resetting cost at UTC midnight."""
         conn = self._require_conn()
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         cursor = await conn.execute(
-            "SELECT balance, initial_balance, daily_llm_cost FROM account_state WHERE id = 1"
+            "SELECT balance, initial_balance, daily_llm_cost, daily_llm_date FROM account_state WHERE id = 1"
         )
         row = await cursor.fetchone()
         if row is None:
             raise RuntimeError("Account state row missing from database.")
-        return float(row["balance"]), float(row["initial_balance"]), float(row["daily_llm_cost"])
+        daily_cost = float(row["daily_llm_cost"])
+        if str(row["daily_llm_date"] or "") != today_utc:
+            daily_cost = 0.0
+            await conn.execute(
+                "UPDATE account_state SET daily_llm_cost = 0.0, daily_llm_date = ? WHERE id = 1",
+                (today_utc,),
+            )
+            await conn.commit()
+        return float(row["balance"]), float(row["initial_balance"]), daily_cost
 
     async def update_balance(self, balance: float) -> None:
         conn = self._require_conn()
@@ -189,9 +207,11 @@ class Database:
 
     async def add_llm_cost(self, cost_usd: float) -> float:
         conn = self._require_conn()
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        await self.get_account_state()
         await conn.execute(
-            "UPDATE account_state SET daily_llm_cost = daily_llm_cost + ? WHERE id = 1",
-            (cost_usd,),
+            "UPDATE account_state SET daily_llm_cost = daily_llm_cost + ?, daily_llm_date = ? WHERE id = 1",
+            (cost_usd, today_utc),
         )
         await conn.commit()
         _, _, daily_cost = await self.get_account_state()

@@ -19,8 +19,28 @@ import type {
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
-const WS_URL =
+const RAW_WS_URL =
   process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:8000/ws";
+const AUTH_STORAGE_KEY = "agentic_trading_token";
+
+function resolveWsUrl(): string {
+  if (RAW_WS_URL) return RAW_WS_URL;
+  if (typeof window === "undefined") return "ws://127.0.0.1:8000/ws";
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws`;
+}
+
+function readStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem(AUTH_STORAGE_KEY);
+}
+
+function buildAuthHeaders(token: string | null, withJson = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (withJson) headers["Content-Type"] = "application/json";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
 
 export interface DeleteHistoryResult {
   trades_deleted: number;
@@ -31,6 +51,8 @@ export interface DeleteHistoryResult {
 interface BotStore {
   connected: boolean;
   loading: boolean;
+  authRequired: boolean;
+  authToken: string | null;
   error: string | null;
   mode: TradingMode;
   executionMode: ExecutionMode;
@@ -50,6 +72,7 @@ interface BotStore {
   marketQuotes: MarketQuote[];
   polymarketQuotes: PolymarketQuote[];
   setSelectedNode: (nodeId: PipelineNodeId | null) => void;
+  login: (password: string) => Promise<void>;
   fetchSnapshot: () => Promise<void>;
   applyEvent: (event: FeedEvent) => void;
   connectWs: () => () => void;
@@ -71,6 +94,8 @@ interface BotStore {
 export const useBotStore = create<BotStore>((set, get) => ({
   connected: false,
   loading: true,
+  authRequired: false,
+  authToken: readStoredToken(),
   error: null,
   mode: "paper",
   executionMode: "ticket",
@@ -92,15 +117,45 @@ export const useBotStore = create<BotStore>((set, get) => ({
 
   setSelectedNode: (nodeId) => set({ selectedNodeId: nodeId }),
 
+  login: async (password) => {
+    const res = await fetch(`${API_BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? "密碼錯誤，請再試一次。" : `HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { token?: string };
+    const token = data.token ?? "";
+    if (typeof window !== "undefined" && token) {
+      window.sessionStorage.setItem(AUTH_STORAGE_KEY, token);
+    }
+    set({ authToken: token || null, authRequired: false, error: null });
+    await get().fetchSnapshot();
+  },
+
   fetchSnapshot: async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/snapshot`, { cache: "no-store" });
+      const token = get().authToken ?? readStoredToken();
+      const res = await fetch(`${API_BASE}/api/snapshot`, {
+        cache: "no-store",
+        headers: buildAuthHeaders(token),
+      });
+      if (res.status === 401) {
+        if (typeof window !== "undefined") {
+          window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
+        }
+        set({ loading: false, authRequired: true, authToken: null, error: null });
+        return;
+      }
       if (!res.ok) {
         throw new Error(`Snapshot HTTP ${res.status}`);
       }
       const data: SnapshotResponse = await res.json();
       set({
         loading: false,
+        authRequired: false,
         error: null,
         mode: data.mode,
         executionMode: data.execution_mode,
@@ -261,7 +316,12 @@ export const useBotStore = create<BotStore>((set, get) => ({
 
     const open = () => {
       if (closedByUser) return;
-      socket = new WebSocket(WS_URL);
+      const token = get().authToken ?? readStoredToken();
+      const baseWs = resolveWsUrl();
+      const wsTarget = token
+        ? `${baseWs}?token=${encodeURIComponent(token)}`
+        : baseWs;
+      socket = new WebSocket(wsTarget);
       socket.onopen = () => {
         attempt = 0;
         set({ connected: true, error: null });
@@ -275,8 +335,12 @@ export const useBotStore = create<BotStore>((set, get) => ({
           // Ignore malformed frame
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (ev) => {
         set({ connected: false });
+        if (ev.code === 4401) {
+          set({ authRequired: true, authToken: null });
+          return;
+        }
         if (!closedByUser) {
           const delay = Math.min(8000, 1000 * 2 ** attempt);
           attempt += 1;
@@ -302,9 +366,13 @@ export const useBotStore = create<BotStore>((set, get) => ({
     const nextPaused = !get().paused;
     const res = await fetch(`${API_BASE}/api/kill-switch`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders(get().authToken, true),
       body: JSON.stringify({ paused: nextPaused }),
     });
+    if (res.status === 401) {
+      set({ authRequired: true, authToken: null });
+      return;
+    }
     if (res.ok) {
       set({ paused: nextPaused });
     }
@@ -313,9 +381,13 @@ export const useBotStore = create<BotStore>((set, get) => ({
   setExecutionMode: async (executionMode) => {
     const res = await fetch(`${API_BASE}/api/execution-mode`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders(get().authToken, true),
       body: JSON.stringify({ execution_mode: executionMode }),
     });
+    if (res.status === 401) {
+      set({ authRequired: true, authToken: null });
+      return;
+    }
     if (res.ok) {
       set({ executionMode });
     }
@@ -327,9 +399,13 @@ export const useBotStore = create<BotStore>((set, get) => ({
     if (market) payload.market = market;
     const res = await fetch(`${API_BASE}/api/trigger-now`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders(get().authToken, true),
       body: JSON.stringify(payload),
     });
+    if (res.status === 401) {
+      set({ authRequired: true, authToken: null });
+      return;
+    }
     if (!res.ok) {
       const detail = await res.text();
       set({ error: `觸發失敗：${detail}` });
@@ -339,7 +415,7 @@ export const useBotStore = create<BotStore>((set, get) => ({
   deleteHistory: async (params) => {
     const res = await fetch(`${API_BASE}/api/history/delete`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders(get().authToken, true),
       body: JSON.stringify({
         start_iso: params.startIso,
         end_iso: params.endIso,
@@ -349,6 +425,10 @@ export const useBotStore = create<BotStore>((set, get) => ({
         reset_account: params.resetAccount,
       }),
     });
+    if (res.status === 401) {
+      set({ authRequired: true, authToken: null });
+      throw new Error("登入已過期，請重新登入。");
+    }
     if (!res.ok) {
       const detail = await res.text();
       throw new Error(detail || `HTTP ${res.status}`);
@@ -361,7 +441,12 @@ export const useBotStore = create<BotStore>((set, get) => ({
   approveTicket: async (ticketId) => {
     const res = await fetch(`${API_BASE}/api/tickets/${ticketId}/approve`, {
       method: "POST",
+      headers: buildAuthHeaders(get().authToken),
     });
+    if (res.status === 401) {
+      set({ authRequired: true, authToken: null });
+      return;
+    }
     if (!res.ok) {
       const detail = await res.text();
       set({ error: `核准失敗：${detail}` });
@@ -369,8 +454,12 @@ export const useBotStore = create<BotStore>((set, get) => ({
   },
 
   rejectTicket: async (ticketId) => {
-    await fetch(`${API_BASE}/api/tickets/${ticketId}/reject`, {
+    const res = await fetch(`${API_BASE}/api/tickets/${ticketId}/reject`, {
       method: "POST",
+      headers: buildAuthHeaders(get().authToken),
     });
+    if (res.status === 401) {
+      set({ authRequired: true, authToken: null });
+    }
   },
 }));

@@ -114,7 +114,15 @@ cd frontend
 npm install
 npm run dev
 ```
-Open **http://localhost:3000** in your browser.
+Open **http://localhost:3000** in your browser. For a beginner-friendly step-by-step walkthrough (Traditional Chinese), see [USER_GUIDE.md](./USER_GUIDE.md).
+
+### 4. 24/7 VPS Deployment (Docker + Automatic HTTPS)
+```bash
+# Set DOMAIN, DASHBOARD_PASSWORD, and AUTH_SECRET before launching on a public VPS
+DOMAIN=trade.yourdomain.com docker compose up -d --build
+```
+- `Caddyfile` automatically provisions Let's Encrypt HTTPS certificates and reverse-proxies `/api/*`, `/ws`, and the Next.js frontend.
+- Schedule daily SQLite hot backups via cron: `python backend/scripts/backup_sqlite.py --db ./backend/var/trading_desk.db --out ./backend/var/backups`.
 
 ---
 
@@ -126,7 +134,7 @@ See [roadmap.md](./roadmap.md) for the full phased plan:
 - [x] **Phase 1**: Zero-API mock-driven animated multi-agent dashboard and ticket approval loop
 - [x] **Phase 2**: Live Binance.US market feed, tiered Groq/Gemini 3-agent pipeline, pure-Python risk & circuit breakers, and two-way Telegram bot
 - [x] **Phase 3**: Polymarket read-only Gamma/CLOB plugin, Google News Superforecasting agent, binary contract UI, and unified dual-market exposure risk
-- [ ] **Phase 4**: 24/7 live deployment (`LiveBroker`, native exchange hard stop-loss, startup reconciliation, dashboard auth, and Docker VPS setup)
+- [x] **Phase 4 (Core & Infra)**: `LiveBroker` with native CEX hard stop-loss, startup `ExchangeReconciler`, HMAC dashboard login (`LoginGate`), Docker + Caddy HTTPS stack, SQLite hot backup, and safety test suite *(operational 7d Testnet -> micro-live rollout pending)*
 
 ---
 

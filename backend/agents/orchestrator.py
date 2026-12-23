@@ -130,27 +130,48 @@ class LiveCexOrchestrator:
 
     async def trigger_now(self, symbol: str | None, market: MarketType) -> str:
         """Manually run one full real-data multi-agent cycle immediately."""
-        if market == MarketType.POLYMARKET:
-            if self._polymarket is None:
-                raise RuntimeError("Polymarket plugin is disabled.")
-            if not self.polymarket_quotes:
-                quotes = await self._polymarket.fetch_top_quotes(
-                    self._pm_top_limit, self._pm_min_liquidity_usd
-                )
-                for q in quotes:
-                    self.polymarket_quotes[q.market_id] = q
-            pm_ids = list(self.polymarket_quotes.keys())
-            target_id = symbol or (pm_ids[self._pm_cursor % len(pm_ids)] if pm_ids else "")
-            if not target_id:
-                raise RuntimeError("No active Polymarket markets available.")
-            self._pm_cursor += 1
-            await self._run_polymarket_cycle(target_id, force=True)
-            return target_id
+        try:
+            if market == MarketType.POLYMARKET:
+                if self._polymarket is None:
+                    raise RuntimeError("Polymarket 插件目前未啟用。")
+                if not self.polymarket_quotes:
+                    quotes = await self._polymarket.fetch_top_quotes(
+                        self._pm_top_limit, self._pm_min_liquidity_usd
+                    )
+                    for q in quotes:
+                        self.polymarket_quotes[q.market_id] = q
+                pm_ids = list(self.polymarket_quotes.keys())
+                target_id = symbol or (pm_ids[self._pm_cursor % len(pm_ids)] if pm_ids else "")
+                if not target_id:
+                    raise RuntimeError("目前無法取得活躍的 Polymarket 預測市場。")
+                self._pm_cursor += 1
+                await self._run_polymarket_cycle(target_id, force=True)
+                return target_id
 
-        target = symbol or self._symbols[self._symbol_cursor % len(self._symbols)]
-        self._symbol_cursor += 1
-        await self._run_symbol_cycle(target, force=True)
-        return target
+            target = symbol or self._symbols[self._symbol_cursor % len(self._symbols)]
+            self._symbol_cursor += 1
+            await self._run_symbol_cycle(target, force=True)
+            return target
+        except Exception as exc:
+            logger.warning("Manual trigger failed", extra={"market": market.value, "symbol": symbol, "error": str(exc)})
+            msg = f"手動觸發分析失敗：{exc}"
+            await self._set_node("trigger", NodeStatus.BLOCKED, msg, "觸發失敗", None, 0.0, market=market)
+            await self._bus.emit(
+                FeedEvent(
+                    id=new_id("evt"),
+                    timestamp=utc_now_iso(),
+                    type="STEP_BLOCKED",
+                    market=market,
+                    tag="觸發失敗",
+                    message=msg,
+                    node_id="trigger",
+                    status=NodeStatus.BLOCKED,
+                    token_cost=0.0,
+                    data={},
+                ),
+                persist=True,
+            )
+            return symbol or ""
 
     async def _set_node(
         self,
@@ -890,11 +911,14 @@ class LiveCexOrchestrator:
                                         if pos.side == TradeSide.YES
                                         else pm_quote.no_price
                                     )
-                                    updated = await self._broker.mark_position_price(pos.id, live_price)
-                                    if updated.status.value == "closed":
-                                        await self._notifier.send(
-                                            f"[自動平倉] {updated.symbol} ({updated.side.value}) @ ${updated.current_price:.2f} PnL ${updated.pnl_usd:+.2f}"
-                                        )
+                                else:
+                                    yes_p, no_p = await self._polymarket.fetch_market_prices(market_id)
+                                    live_price = yes_p if pos.side == TradeSide.YES else no_p
+                                updated = await self._broker.mark_position_price(pos.id, live_price)
+                                if updated.status.value == "closed":
+                                    await self._notifier.send(
+                                        f"[自動平倉] {updated.symbol} ({updated.side.value}) @ ${updated.current_price:.2f} PnL ${updated.pnl_usd:+.2f}"
+                                    )
                             except Exception as exc:
                                 logger.warning("Polymarket price tick failed", extra={"symbol": pos.symbol, "error": str(exc)})
             except Exception as exc:
