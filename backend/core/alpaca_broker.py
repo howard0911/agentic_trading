@@ -26,6 +26,7 @@ from adapters.models import (
     new_id,
     utc_now_iso,
 )
+from core.broker_base import TestnetResetResult
 from core.database import Database
 from core.event_bus import EventBus
 from core.live_broker import ExchangeSnapshot, ExternalPosition
@@ -300,12 +301,20 @@ class AlpacaBroker(PaperBroker):
 
         return await super().close_position(position_id, real_exit_price, reason)
 
-    async def liquidate_all_testnet_positions(self) -> tuple[int, float]:
-        """Close all open positions and cancel open orders on Alpaca Paper (TESTNET only)."""
+    async def reset_testnet_account(self) -> TestnetResetResult:
+        """Cancel all orders & close all crypto/stock (long & short) positions on Alpaca Paper."""
         if self._trading_mode != TradingMode.TESTNET:
             raise RuntimeError(
-                "Safety lock: liquidate_all_testnet_positions is strictly forbidden outside TESTNET."
+                "Safety lock: reset_testnet_account is strictly forbidden outside TESTNET."
             )
+
+        canceled_orders = 0
+        cancel_resp = await self._client.delete("/orders")
+        if cancel_resp.status_code in (200, 207) and cancel_resp.text.strip():
+            items = cancel_resp.json()
+            if isinstance(items, list):
+                canceled_orders = len(items)
+
         resp = await self._client.delete("/positions", params={"cancel_orders": "true"})
         if resp.status_code not in (200, 204, 207):
             raise RuntimeError(
@@ -314,10 +323,58 @@ class AlpacaBroker(PaperBroker):
         closed_items = resp.json() if resp.status_code != 204 and resp.text.strip() else []
         closed_count = len(closed_items) if isinstance(closed_items, list) else 0
         await asyncio.sleep(1.2)
+
+        # Handle after-hours US equities/inverse-ETFs (long or short) via extended_hours limit orders
+        rem_resp = await self._client.get("/positions")
+        if rem_resp.status_code == 200:
+            remaining = rem_resp.json()
+            equity_remaining = [
+                p for p in remaining if isinstance(p, dict) and str(p.get("asset_class") or "").lower() == "us_equity"
+            ]
+            if equity_remaining:
+                await self._client.delete("/orders")
+                for pos in equity_remaining:
+                    sym = str(pos.get("symbol") or "").strip().upper()
+                    raw_qty = float(pos.get("qty") or 0.0)
+                    whole_qty = int(abs(raw_qty))
+                    cur_price = float(pos.get("current_price") or pos.get("avg_entry_price") or 0.0)
+                    if not sym or whole_qty < 1 or cur_price <= 0:
+                        continue
+                    is_short = raw_qty < 0 or str(pos.get("side") or "").lower() == "short"
+                    ext_side = "buy" if is_short else "sell"
+                    limit_p = round(cur_price * (1.015 if is_short else 0.985), 2)
+                    ext_resp = await self._client.post(
+                        "/orders",
+                        json={
+                            "symbol": sym,
+                            "qty": str(whole_qty),
+                            "side": ext_side,
+                            "type": "limit",
+                            "limit_price": f"{limit_p:.2f}",
+                            "time_in_force": "day",
+                            "extended_hours": True,
+                        },
+                    )
+                    if ext_resp.status_code in (200, 201):
+                        closed_count += 1
+                await asyncio.sleep(1.2)
+
         acct_resp = await self._client.get("/account")
         acct_resp.raise_for_status()
-        fresh_cash = round(float(acct_resp.json().get("cash") or 0.0), 2)
-        return closed_count, fresh_cash
+        acct = acct_resp.json()
+        fresh_cash = round(float(acct.get("cash") or 0.0), 2)
+        fresh_equity = round(float(acct.get("equity") or fresh_cash), 2)
+        return TestnetResetResult(
+            closed_positions=closed_count,
+            canceled_orders=canceled_orders,
+            cash_usd=fresh_cash,
+            equity_usd=fresh_equity,
+        )
+
+    async def liquidate_all_testnet_positions(self) -> tuple[int, float]:
+        """Backwards-compatible wrapper around reset_testnet_account()."""
+        res = await self.reset_testnet_account()
+        return res.closed_positions, res.cash_usd
 
     async def fetch_open_positions_detail(self) -> list[ExternalPosition]:
         """Fetch real open Alpaca crypto positions formatted for local SQLite sync."""

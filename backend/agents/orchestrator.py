@@ -149,6 +149,14 @@ class LiveCexOrchestrator:
             asyncio.create_task(self._price_tick_loop(), name="live-cex-price-loop"),
         ]
 
+    def reset_runtime_state(self) -> None:
+        """Clear in-memory cooldowns, error counters, and pipeline UI state after account reset."""
+        self._consecutive_api_errors = 0
+        self._cex_last_run.clear()
+        self._pm_last_run.clear()
+        self._sl_cooldown_until.clear()
+        self.pipeline = make_idle_pipeline()
+
     async def stop(self) -> None:
         for task in self._tasks:
             task.cancel()

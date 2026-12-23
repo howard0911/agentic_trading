@@ -23,6 +23,7 @@ from adapters.polymarket_plugin import (
     _build_news_query,
     _compute_hours_to_expiry,
 )
+from core.broker_base import TestnetResetResult
 from core.live_broker import ExternalPosition
 
 logger = logging.getLogger(__name__)
@@ -400,21 +401,22 @@ class KalshiPlugin:
             logger.debug("Kalshi resting orders lookup skipped", extra={"error": str(exc)})
             return set()
 
-    async def cancel_all_demo_orders(self) -> tuple[int, float]:
-        """Cancel all resting orders on Kalshi Demo (strictly forbidden on live)."""
+    async def reset_demo_account(self) -> TestnetResetResult:
+        """Cancel all resting orders AND close all open positions on Kalshi Demo."""
         if self._env != "demo":
             raise RuntimeError(
-                "Safety lock: cancel_all_demo_orders is strictly forbidden on Kalshi Live."
+                "Safety lock: reset_demo_account is strictly forbidden on Kalshi Live."
             )
         if not self.can_trade:
-            return 0, 0.0
+            return TestnetResetResult(closed_positions=0, canceled_orders=0, cash_usd=0.0, equity_usd=0.0)
+
+        canceled = 0
         list_path = f"{KALSHI_API_PREFIX}/portfolio/orders"
         resp = await self._client.get(
             list_path,
             headers=self._auth_headers("GET", list_path),
             params={"status": "resting"},
         )
-        canceled = 0
         if resp.status_code == 200:
             for item in resp.json().get("orders") or []:
                 order_id = str(item.get("order_id") or "").strip()
@@ -426,8 +428,37 @@ class KalshiPlugin:
                 )
                 if del_resp.status_code < 400:
                     canceled += 1
+
+        closed_count = 0
+        open_positions = await self.fetch_open_positions_detail()
+        for idx, pos in enumerate(open_positions):
+            ticker = pos.symbol.removeprefix("PM-")
+            res = await self.close_binary_position(
+                ticker=ticker,
+                side=pos.side,
+                size_usd=pos.size_usd,
+                entry_price=pos.entry_price,
+                exit_price=pos.current_price,
+                client_order_id=f"reset_{int(time.time())}_{idx}",
+            )
+            if res:
+                closed_count += 1
+
         fresh_cash = await self.fetch_balance_usd()
-        return canceled, fresh_cash
+        rem_positions = await self.fetch_open_positions_detail()
+        rem_value = sum(p.size_usd + p.pnl_usd for p in rem_positions)
+        fresh_equity = round(fresh_cash + rem_value, 2)
+        return TestnetResetResult(
+            closed_positions=closed_count,
+            canceled_orders=canceled,
+            cash_usd=fresh_cash,
+            equity_usd=fresh_equity,
+        )
+
+    async def cancel_all_demo_orders(self) -> tuple[int, float]:
+        """Backwards-compatible wrapper around reset_demo_account()."""
+        res = await self.reset_demo_account()
+        return res.canceled_orders, res.cash_usd
 
     async def fetch_recent_sell_fills(self, limit: int = 20) -> list[TradeRecord]:
         """Fetch recent Kalshi sell fills as idempotent CLOSE TradeRecords."""

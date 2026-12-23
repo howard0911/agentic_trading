@@ -536,42 +536,69 @@ async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
 
 @app.post("/api/history/delete", dependencies=[Depends(require_auth)])
 async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
-    """Delete selected history; in TESTNET with reset_account, also liquidate testnet positions and zero PnL."""
+    """Delete selected history; in TESTNET with reset_account, reset all connected testnet exchanges."""
     if body.start_iso and body.end_iso and body.start_iso > body.end_iso:
         raise HTTPException(status_code=400, detail="開始時間不可晚於結束時間。")
 
-    reset_target_balance: float | None = settings.initial_balance
+    reset_target_equity: float | None = settings.initial_balance
+    reset_target_cash: float | None = settings.initial_balance
+
     if body.reset_account:
         if settings.trading_mode == TradingMode.LIVE:
             raise HTTPException(
                 status_code=400,
                 detail="實盤模式禁止一鍵清倉重置，請於交易所手動平倉。",
             )
+        async with reconciler._reconcile_lock:
+            if settings.trading_mode == TradingMode.TESTNET:
+                fresh_total_cash = 0.0
+                fresh_total_equity = 0.0
+                has_testnet_exchange = False
+
+                try:
+                    broker_reset = await broker.reset_testnet_account()
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"清空主交易所測試網倉位失敗：{exc}",
+                    ) from exc
+                if broker_reset is not None:
+                    has_testnet_exchange = True
+                    fresh_total_cash += broker_reset.cash_usd
+                    fresh_total_equity += broker_reset.equity_usd
+
+                if kalshi_plugin is not None and kalshi_plugin.can_trade and kalshi_plugin.env == "demo":
+                    has_testnet_exchange = True
+                    try:
+                        kalshi_reset = await kalshi_plugin.reset_demo_account()
+                        fresh_total_cash += kalshi_reset.cash_usd
+                        fresh_total_equity += kalshi_reset.equity_usd
+                    except Exception as exc:
+                        raise HTTPException(
+                            status_code=502,
+                            detail=f"清空 Kalshi Demo 持倉與掛單失敗：{exc}",
+                        ) from exc
+
+                if has_testnet_exchange and fresh_total_equity > 0:
+                    reset_target_cash = round(fresh_total_cash, 2)
+                    reset_target_equity = round(fresh_total_equity, 2)
+
+            counts = await db.delete_history_range(
+                start_iso=body.start_iso,
+                end_iso=body.end_iso,
+                include_trades=body.include_trades,
+                include_equity=body.include_equity,
+                include_events=body.include_events,
+                reset_account=True,
+                reset_initial_balance=reset_target_equity,
+                reset_balance=reset_target_cash,
+            )
+            if hasattr(runner, "reset_runtime_state"):
+                runner.reset_runtime_state()  # type: ignore[attr-defined]
+        # Re-sync any unfillable weekend/after-hours residuals without altering initial_balance
         if settings.trading_mode == TradingMode.TESTNET:
-            fresh_total_cash = 0.0
-            has_testnet_exchange = False
-            if isinstance(broker, AlpacaBroker):
-                has_testnet_exchange = True
-                try:
-                    _, alpaca_cash = await broker.liquidate_all_testnet_positions()
-                    fresh_total_cash += alpaca_cash
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=f"清空 Alpaca 測試網倉位失敗：{exc}",
-                    ) from exc
-            if kalshi_plugin is not None and kalshi_plugin.can_trade and kalshi_plugin.env == "demo":
-                has_testnet_exchange = True
-                try:
-                    _, kalshi_cash = await kalshi_plugin.cancel_all_demo_orders()
-                    fresh_total_cash += kalshi_cash
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=f"取消 Kalshi Demo 掛單失敗：{exc}",
-                    ) from exc
-            if has_testnet_exchange and fresh_total_cash > 0:
-                reset_target_balance = round(fresh_total_cash, 2)
+            await reconciler.reconcile(is_startup=False)
+        return {"status": "deleted", **counts}
 
     counts = await db.delete_history_range(
         start_iso=body.start_iso,
@@ -579,8 +606,9 @@ async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
         include_trades=body.include_trades,
         include_equity=body.include_equity,
         include_events=body.include_events,
-        reset_account=body.reset_account,
-        reset_initial_balance=reset_target_balance,
+        reset_account=False,
+        reset_initial_balance=reset_target_equity,
+        reset_balance=reset_target_cash,
     )
     return {"status": "deleted", **counts}
 

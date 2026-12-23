@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 from adapters.models import OrderRequest, Position
+
+
+@dataclass(frozen=True)
+class TestnetResetResult:
+    """Normalized summary returned when resetting a Testnet/Demo exchange account."""
+
+    closed_positions: int
+    canceled_orders: int
+    cash_usd: float
+    equity_usd: float
 
 
 class Broker(ABC):
@@ -26,6 +37,10 @@ class Broker(ABC):
     @abstractmethod
     async def list_open_positions(self) -> list[Position]:
         """Return all currently open positions."""
+
+    async def reset_testnet_account(self) -> TestnetResetResult | None:
+        """Optional hook for Testnet/Demo brokers to liquidate all positions & cancel orders."""
+        return None
 
 
 class Reconciler(ABC):
