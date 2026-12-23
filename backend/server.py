@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
     cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT,DOGE/USDT,AVAX/USDT,LINK/USDT,XRP/USDT,AAVE/USDT"
-    stock_symbols: str = "SPY,QQQ,NVDA,TSLA,COIN,MSTR"
+    stock_symbols: str = "SPY,QQQ,NVDA,TSLA,COIN,MSTR,BITI,SH,SQQQ"
     max_open_positions: int = 5
     scan_interval_sec: float = 30.0
     cex_trigger_change_pct: float = 0.15

@@ -90,10 +90,24 @@ class AlpacaBroker(PaperBroker):
                 "Accept": "application/json",
             },
         )
+        self._shorting_enabled: bool | None = None
 
     @property
     def broker_label(self) -> str:
         return "alpaca-live" if self._is_live else "alpaca-paper"
+
+    async def is_shorting_enabled(self) -> bool:
+        """Query and cache whether this Alpaca account allows direct equity short selling."""
+        if self._shorting_enabled is not None:
+            return self._shorting_enabled
+        try:
+            resp = await self._client.get("/account")
+            if resp.status_code == 200:
+                self._shorting_enabled = bool(resp.json().get("shorting_enabled", False))
+                return self._shorting_enabled
+        except Exception:
+            pass
+        return False
 
     async def close(self) -> None:
         """Close the underlying Alpaca HTTP client cleanly."""

@@ -307,11 +307,15 @@ class LiveCexOrchestrator:
                     )
                     return
 
+            can_short = False
+            if is_stock and hasattr(self._broker, "is_shorting_enabled"):
+                can_short = bool(await self._broker.is_shorting_enabled())  # type: ignore[attr-defined]
+
             trigger = evaluate_cex_trigger(
                 snapshot,
                 force=force,
                 min_change_15m_pct=self._cex_trigger_change_pct,
-                allow_short=is_stock,
+                allow_short=can_short,
             )
             if not trigger.should_wake_llm:
                 await self._set_node("trigger", NodeStatus.IDLE, trigger.reason, "免費濾網", None, 0.0)
@@ -419,13 +423,15 @@ class LiveCexOrchestrator:
                     "You are an active, balanced intraday swing Portfolio Manager for a US stock & crypto-proxy desk (long AND short enabled) "
                     "protected by strict deterministic stop-losses and risk caps. "
                     "Decide BUY (go long), SELL (short sell on bearish trend/breakdown), or HOLD. "
+                    "Note: BITI (short BTC), SH (short S&P500), and SQQQ (3x short Nasdaq) are inverse ETFs where BUY profits when the market drops. "
                     "Prefer BUY on bullish setups or SELL on bearish breakdowns with >= 1.5x reward/risk using 4%-7% equity size_usd (strictly <= 8% and >= min_notional) "
                     "and clean stop_loss_pct (2%-4%) & take_profit_pct (3.5%-7%). Explain clearly in Traditional Chinese."
-                    if is_stock
+                    if can_short
                     else (
-                        "You are an active, balanced intraday swing Portfolio Manager for a spot crypto desk (long-only) "
+                        "You are an active, balanced intraday swing Portfolio Manager for a spot crypto & US stock/inverse-ETF desk (long-only account) "
                         "protected by strict deterministic stop-losses and risk caps. "
-                        "Decide BUY or HOLD ONLY (never SELL). When price shows a reasonable bounce, support hold, or momentum setup with >= 1.5x reward/risk, "
+                        "Decide BUY or HOLD ONLY (never SELL). Note: BITI (short BTC), SH (short S&P500), and SQQQ (3x short Nasdaq) are inverse ETFs where BUY profits when crypto/stocks fall! "
+                        "When price shows a reasonable bounce, support hold, or momentum setup with >= 1.5x reward/risk, "
                         "prefer BUY with a measured 4%-7% equity size_usd (strictly <= 8% and >= min_notional) and a clean stop_loss_pct (2%-4%) & take_profit_pct (3.5%-7%). "
                         "Only choose HOLD when price is breaking down sharply or right below heavy resistance. "
                         "Explain clearly in Traditional Chinese."
@@ -459,7 +465,7 @@ class LiveCexOrchestrator:
                 chief_res.cost_usd,
             )
 
-            if decision.action == "HOLD" or (decision.action == "SELL" and not is_stock):
+            if decision.action == "HOLD" or (decision.action == "SELL" and not can_short):
                 await self._set_node(
                     "risk",
                     NodeStatus.PASSED,
