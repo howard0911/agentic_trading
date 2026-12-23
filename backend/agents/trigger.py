@@ -57,6 +57,11 @@ def evaluate_polymarket_trigger(
     snapshot: PolymarketMarketSnapshot,
     min_liquidity_usd: float,
     force: bool,
+    now_monotonic: float,
+    last_analyzed_at: float | None,
+    last_yes_price: float | None,
+    cooldown_sec: float,
+    min_price_move: float,
 ) -> TriggerResult:
     """Decide whether a Polymarket binary event warrants waking the PM Analyst Agent."""
     if force:
@@ -92,10 +97,28 @@ def evaluate_polymarket_trigger(
             reason=f"Polymarket 事件距到期僅剩 {snapshot.hours_to_expiry:.1f} 小時，免費濾網略過。",
         )
 
+    price_move = abs(snapshot.yes_price - last_yes_price) if last_yes_price is not None else 0.0
+    if last_analyzed_at is not None:
+        elapsed = now_monotonic - last_analyzed_at
+        if elapsed < cooldown_sec and price_move < min_price_move:
+            remain_min = max(1, int((cooldown_sec - elapsed) // 60) + 1)
+            return TriggerResult(
+                should_wake_llm=False,
+                reason=(
+                    f"Polymarket 事件冷卻中（賠率僅變動 {price_move * 100:.1f}% < {min_price_move * 100:.0f}%，"
+                    f"剩餘約 {remain_min} 分鐘），免費濾網略過以省 API 額度。"
+                ),
+            )
+
+    move_note = (
+        f"、賠率異動 {price_move * 100:+.1f}% 突破冷卻"
+        if last_yes_price is not None and price_move >= min_price_move
+        else ""
+    )
     return TriggerResult(
         should_wake_llm=True,
         reason=(
             f"Polymarket 活躍事件通過濾網（YES ${snapshot.yes_price:.2f}、流動性 ${snapshot.liquidity:,.0f}、"
-            f"價差 ${snapshot.spread:.2f}），喚醒 Polymarket 情報員。"
+            f"價差 ${snapshot.spread:.2f}{move_note}），喚醒 Polymarket 情報員。"
         ),
     )

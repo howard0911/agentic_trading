@@ -53,10 +53,46 @@ class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
             news_headlines=[],
             updated_at=utc_now_iso(),
         )
-        res = evaluate_polymarket_trigger(illiquid, min_liquidity_usd=10000.0, force=False)
+        res = evaluate_polymarket_trigger(
+            illiquid, min_liquidity_usd=10000.0, force=False,
+            now_monotonic=1000.0, last_analyzed_at=None, last_yes_price=None,
+            cooldown_sec=1800.0, min_price_move=0.02,
+        )
         self.assertFalse(res.should_wake_llm)
-        forced = evaluate_polymarket_trigger(illiquid, min_liquidity_usd=10000.0, force=True)
+        forced = evaluate_polymarket_trigger(
+            illiquid, min_liquidity_usd=10000.0, force=True,
+            now_monotonic=1000.0, last_analyzed_at=None, last_yes_price=None,
+            cooldown_sec=1800.0, min_price_move=0.02,
+        )
         self.assertTrue(forced.should_wake_llm)
+
+        liquid = PolymarketMarketSnapshot(
+            market_id="2", slug="liq", question="Will Y happen?",
+            yes_token_id="y", no_token_id="n", yes_price=0.52, no_price=0.48,
+            spread=0.01, volume_24h=50000.0, liquidity=25000.0, end_date=None,
+            hours_to_expiry=48.0, news_headlines=[], updated_at=utc_now_iso(),
+        )
+        # Within 30m cooldown and <2% move -> skipped for $0
+        cooled = evaluate_polymarket_trigger(
+            liquid, min_liquidity_usd=10000.0, force=False,
+            now_monotonic=1500.0, last_analyzed_at=1000.0, last_yes_price=0.51,
+            cooldown_sec=1800.0, min_price_move=0.02,
+        )
+        self.assertFalse(cooled.should_wake_llm)
+        # Within 30m cooldown but >=2% price jump -> wakes LLM immediately
+        jumped = evaluate_polymarket_trigger(
+            liquid, min_liquidity_usd=10000.0, force=False,
+            now_monotonic=1500.0, last_analyzed_at=1000.0, last_yes_price=0.49,
+            cooldown_sec=1800.0, min_price_move=0.02,
+        )
+        self.assertTrue(jumped.should_wake_llm)
+        # Past 30m cooldown -> wakes LLM
+        expired_cd = evaluate_polymarket_trigger(
+            liquid, min_liquidity_usd=10000.0, force=False,
+            now_monotonic=2900.0, last_analyzed_at=1000.0, last_yes_price=0.52,
+            cooldown_sec=1800.0, min_price_move=0.02,
+        )
+        self.assertTrue(expired_cd.should_wake_llm)
 
     def test_dual_market_exposure_and_binary_bounds(self) -> None:
         cfg = RiskConfig(10.0, 50.0, 5.0, 2.0, 3)

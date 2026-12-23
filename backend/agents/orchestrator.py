@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -109,6 +110,9 @@ class LiveCexOrchestrator:
         self._symbol_cursor = 0
         self._pm_cursor = 0
         self._scan_count = 0
+        self._pm_last_run: dict[str, tuple[float, float]] = {}
+        self._pm_cooldown_sec = 1800.0
+        self._pm_min_price_move = 0.02
         self._run_lock = asyncio.Lock()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -517,12 +521,27 @@ class LiveCexOrchestrator:
                 )
                 return
 
-            trigger = evaluate_polymarket_trigger(snapshot, self._pm_min_liquidity_usd, force=force)
+            now_mono = time.monotonic()
+            last_entry = self._pm_last_run.get(market_id)
+            last_at = last_entry[0] if last_entry is not None else None
+            last_yes = last_entry[1] if last_entry is not None else None
+            trigger = evaluate_polymarket_trigger(
+                snapshot=snapshot,
+                min_liquidity_usd=self._pm_min_liquidity_usd,
+                force=force,
+                now_monotonic=now_mono,
+                last_analyzed_at=last_at,
+                last_yes_price=last_yes,
+                cooldown_sec=self._pm_cooldown_sec,
+                min_price_move=self._pm_min_price_move,
+            )
             if not trigger.should_wake_llm:
                 await self._set_node(
                     "trigger", NodeStatus.IDLE, trigger.reason, "免費濾網", None, 0.0, market=MarketType.POLYMARKET
                 )
                 return
+
+            self._pm_last_run[market_id] = (now_mono, snapshot.yes_price)
 
             pm_symbol = f"PM-{snapshot.market_id}"
             await self._reset_pipeline(f"Polymarket: {snapshot.question[:40]}", MarketType.POLYMARKET)
