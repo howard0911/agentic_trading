@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from adapters.models import (
     ExecutionTicket,
     FeedEvent,
@@ -19,6 +21,9 @@ from adapters.models import (
 from core.broker_base import Broker
 from core.database import Database
 from core.event_bus import EventBus
+
+if TYPE_CHECKING:
+    from adapters.kalshi_plugin import KalshiPlugin
 
 
 def compute_position_pnl(
@@ -39,12 +44,18 @@ def compute_position_pnl(
 class PaperBroker(Broker):
     """Simulated broker maintaining paper balance, open positions, and review tickets."""
 
-    def __init__(self, db: Database, bus: EventBus) -> None:
+    def __init__(
+        self,
+        db: Database,
+        bus: EventBus,
+        kalshi: KalshiPlugin | None = None,
+    ) -> None:
         self._db = db
         self._bus = bus
+        self._kalshi = kalshi
 
     async def place_order(self, order: OrderRequest) -> Position:
-        """Open a simulated position idempotently by client_order_id."""
+        """Open a position idempotently by client_order_id (routes to Kalshi when enabled)."""
         existing = await self._db.get_position_by_client_order_id(order.client_order_id)
         if existing is not None:
             return existing
@@ -54,6 +65,22 @@ class PaperBroker(Broker):
             raise ValueError(
                 f"Insufficient paper balance ({balance:.2f} USD) for order size {order.size_usd:.2f} USD"
             )
+
+        kalshi_executed = False
+        if (
+            order.market == MarketType.POLYMARKET
+            and self._kalshi is not None
+            and self._kalshi.can_trade
+        ):
+            ticker = order.symbol.removeprefix("PM-")
+            await self._kalshi.place_binary_order(
+                ticker=ticker,
+                side=order.side,
+                size_usd=order.size_usd,
+                entry_price=order.entry_price,
+                client_order_id=order.client_order_id,
+            )
+            kalshi_executed = True
 
         new_balance = round(balance - order.size_usd, 2)
         await self._db.update_balance(new_balance)
@@ -99,7 +126,15 @@ class PaperBroker(Broker):
 
         equity = await self.compute_equity()
         point = await self._db.record_equity(equity)
-        tag = "Polymarket 模擬" if order.market == MarketType.POLYMARKET else "CEX 模擬"
+        if kalshi_executed and self._kalshi is not None:
+            tag = self._kalshi.label
+            fill_verb = f"{tag}真實成交"
+        elif order.market == MarketType.POLYMARKET:
+            tag = "Polymarket 模擬"
+            fill_verb = "模擬成交"
+        else:
+            tag = "CEX 模擬"
+            fill_verb = "模擬成交"
         await self._bus.emit(
             FeedEvent(
                 id=new_id("evt"),
@@ -108,7 +143,7 @@ class PaperBroker(Broker):
                 market=order.market,
                 tag=tag,
                 message=(
-                    f"模擬成交 {order.symbol} ({order.side.value}) "
+                    f"{fill_verb} {order.symbol} ({order.side.value}) "
                     f"${order.size_usd:.0f} @ {order.entry_price}"
                 ),
                 node_id="gate",
@@ -138,6 +173,21 @@ class PaperBroker(Broker):
             raise KeyError(f"Position not found: {position_id}")
         if pos.status == PositionStatus.CLOSED:
             return pos
+
+        if (
+            pos.market == MarketType.POLYMARKET
+            and self._kalshi is not None
+            and self._kalshi.can_trade
+        ):
+            ticker = pos.symbol.removeprefix("PM-")
+            await self._kalshi.close_binary_position(
+                ticker=ticker,
+                side=pos.side,
+                size_usd=pos.size_usd,
+                entry_price=pos.entry_price,
+                exit_price=exit_price,
+                client_order_id=pos.client_order_id,
+            )
 
         pnl_usd, pnl_pct = compute_position_pnl(
             pos.entry_price, exit_price, pos.size_usd, pos.side

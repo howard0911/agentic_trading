@@ -156,8 +156,13 @@ class Database:
             )
         elif row["daily_llm_date"] is None:
             await self._conn.execute(
-                "UPDATE account_state SET daily_llm_date = ? WHERE id = 1",
-                (today_utc,),
+                "UPDATE account_state SET initial_balance = ?, daily_llm_date = ? WHERE id = 1",
+                (initial_balance, today_utc),
+            )
+        else:
+            await self._conn.execute(
+                "UPDATE account_state SET initial_balance = ? WHERE id = 1",
+                (initial_balance,),
             )
         await self._conn.commit()
 
@@ -468,6 +473,7 @@ class Database:
         include_equity: bool,
         include_events: bool,
         reset_account: bool,
+        reset_initial_balance: float | None = None,
     ) -> dict[str, int]:
         """Delete selected history tables within an optional UTC ISO time range."""
         conn = self._require_conn()
@@ -502,17 +508,20 @@ class Database:
             counts["events_deleted"] = cur.rowcount
 
         if reset_account:
-            _, initial_balance, _ = await self.get_account_state()
+            _, stored_initial, _ = await self.get_account_state()
+            target_balance = (
+                reset_initial_balance if reset_initial_balance is not None else stored_initial
+            )
             await conn.execute("DELETE FROM positions")
             await conn.execute("DELETE FROM tickets")
             await conn.execute("DELETE FROM equity_points")
             await conn.execute(
-                "UPDATE account_state SET balance = ?, daily_llm_cost = 0.0 WHERE id = 1",
-                (initial_balance,),
+                "UPDATE account_state SET balance = ?, initial_balance = ?, daily_llm_cost = 0.0 WHERE id = 1",
+                (target_balance, target_balance),
             )
             await conn.execute(
                 "INSERT INTO equity_points (timestamp, equity) VALUES (?, ?)",
-                (utc_now_iso(), round(initial_balance, 2)),
+                (utc_now_iso(), round(target_balance, 2)),
             )
 
         # Ensure equity curve always has at least one baseline point for charting

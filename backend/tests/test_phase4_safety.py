@@ -6,6 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from adapters.kalshi_plugin import (
+    KalshiPlugin,
+    price_to_cents,
+    sign_kalshi_request,
+    size_usd_to_contracts,
+)
 from adapters.models import (
     MarketType,
     OrderRequest,
@@ -251,6 +257,29 @@ class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
 
             await ab.close()
             await db.close()
+
+    async def test_kalshi_plugin_signing_cents_and_live_lock(self) -> None:
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        self.assertEqual(price_to_cents(0.52), 52)
+        self.assertEqual(price_to_cents(0.001), 1)
+        self.assertEqual(price_to_cents(1.2), 99)
+        self.assertEqual(size_usd_to_contracts(50.0, 0.25), 200)
+
+        # Live lock without LIVE_TRADING_CONFIRM=YES
+        with self.assertRaises(RuntimeError):
+            KalshiPlugin("live", "key-id", "", "", 10.0)
+
+        # Demo plugin without key loads cleanly in read-only mode
+        kp = KalshiPlugin("demo", "", "", "", 10.0)
+        self.assertFalse(kp.can_trade)
+        self.assertEqual(kp.label, "Kalshi 模擬盤")
+        await kp.close()
+
+        # RSA-PSS signature returns non-empty base64 string
+        ephemeral_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        sig = sign_kalshi_request(ephemeral_key, "1700000000000", "POST", "/trade-api/v2/portfolio/orders")
+        self.assertTrue(len(sig) > 40)
 
 
 if __name__ == "__main__":

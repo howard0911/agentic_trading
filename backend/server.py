@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from adapters.cex_plugin import CexPlugin
+from adapters.kalshi_plugin import KalshiPlugin
 from adapters.models import (
     ExecutionMode,
     FeedEvent,
@@ -58,6 +59,10 @@ class Settings(BaseSettings):
     alpaca_api_secret: str = ""
     live_trading_confirm: str = ""
     polymarket_enabled: bool = True
+    prediction_provider: Literal["polymarket", "kalshi"] = "polymarket"
+    kalshi_env: Literal["demo", "live"] = "demo"
+    kalshi_api_key_id: str = ""
+    kalshi_private_key_path: str = ""
     polymarket_live_enabled: bool = False
     polymarket_private_key: str = ""
     polymarket_top_limit: int = 3
@@ -86,6 +91,16 @@ STARTED_MONOTONIC = time.monotonic()
 db = Database(Path(settings.db_path))
 bus = EventBus(db)
 notifier = TelegramNotifier(settings.telegram_bot_token, settings.telegram_chat_id)
+kalshi_plugin: KalshiPlugin | None = None
+if settings.polymarket_enabled and settings.prediction_provider == "kalshi":
+    kalshi_plugin = KalshiPlugin(
+        env=settings.kalshi_env,
+        api_key_id=settings.kalshi_api_key_id,
+        private_key_path=settings.kalshi_private_key_path,
+        live_trading_confirm=settings.live_trading_confirm,
+        timeout_sec=15.0,
+    )
+
 broker: PaperBroker
 if settings.broker_provider == "alpaca":
     broker = AlpacaBroker(
@@ -96,6 +111,7 @@ if settings.broker_provider == "alpaca":
         api_key=settings.alpaca_api_key,
         api_secret=settings.alpaca_api_secret,
         live_trading_confirm=settings.live_trading_confirm,
+        kalshi=kalshi_plugin,
     )
 elif settings.broker_provider == "ccxt" or settings.trading_mode in (TradingMode.TESTNET, TradingMode.LIVE):
     broker = LiveBroker(
@@ -111,7 +127,7 @@ elif settings.broker_provider == "ccxt" or settings.trading_mode in (TradingMode
         polymarket_private_key=settings.polymarket_private_key,
     )
 else:
-    broker = PaperBroker(db, bus)
+    broker = PaperBroker(db, bus, kalshi=kalshi_plugin)
 groq_client = GroqStructuredClient(settings.groq_api_key, settings.groq_model)
 gemini_client = GeminiStructuredClient(settings.gemini_api_key, settings.gemini_model)
 llm_client = TieredLlmClient(groq=groq_client, gemini=gemini_client)
@@ -130,7 +146,11 @@ if settings.engine_mode == "mock":
     runner = MockMultiAgentRunner(db, bus, broker, settings.daily_llm_budget)
 else:
     cex_plugin = CexPlugin(settings.cex_exchange)
-    pm_plugin = PolymarketPlugin(timeout_sec=15.0) if settings.polymarket_enabled else None
+    pm_plugin = (
+        kalshi_plugin
+        if kalshi_plugin is not None
+        else (PolymarketPlugin(timeout_sec=15.0) if settings.polymarket_enabled else None)
+    )
     runner = LiveCexOrchestrator(
         db=db,
         bus=bus,
@@ -328,6 +348,9 @@ async def health() -> dict[str, object]:
         "engine_mode": settings.engine_mode,
         "cex_exchange": settings.cex_exchange,
         "polymarket_enabled": settings.polymarket_enabled,
+        "prediction_provider": settings.prediction_provider,
+        "kalshi_env": settings.kalshi_env if kalshi_plugin is not None else None,
+        "kalshi_trade_ready": kalshi_plugin.can_trade if kalshi_plugin is not None else False,
         "polymarket_live_enabled": settings.polymarket_live_enabled,
         "polymarket_markets": len(getattr(runner, "polymarket_quotes", {})),
         "reconcile_warnings": reconciler.last_warnings,
@@ -420,6 +443,7 @@ async def delete_history(body: DeleteHistoryRequest) -> dict[str, object]:
         include_equity=body.include_equity,
         include_events=body.include_events,
         reset_account=body.reset_account,
+        reset_initial_balance=settings.initial_balance,
     )
     return {"status": "deleted", **counts}
 

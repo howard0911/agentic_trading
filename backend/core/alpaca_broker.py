@@ -5,7 +5,12 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from typing import TYPE_CHECKING
+
 import httpx
+
+if TYPE_CHECKING:
+    from adapters.kalshi_plugin import KalshiPlugin
 
 from adapters.models import (
     FeedEvent,
@@ -58,8 +63,9 @@ class AlpacaBroker(PaperBroker):
         api_key: str,
         api_secret: str,
         live_trading_confirm: str,
+        kalshi: KalshiPlugin | None = None,
     ) -> None:
-        super().__init__(db, bus)
+        super().__init__(db, bus, kalshi=kalshi)
         if trading_mode == TradingMode.LIVE and live_trading_confirm.strip().upper() != "YES":
             raise RuntimeError(
                 "Safety lock: Alpaca TRADING_MODE=live requires LIVE_TRADING_CONFIRM=YES in backend/.env."
