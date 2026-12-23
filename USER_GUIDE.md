@@ -8,23 +8,30 @@
 
 系統預設鎖死在 **`PAPER` 模擬盤**（給你 **$1,000 虛擬本金**，抓的是真實市場行情，但完全不會動用真錢）。
 
-每次啟動只要打開 **2 個終端機（Windows PowerShell）視窗**：
+### 最簡單：一鍵啟動（推薦）
+- **方法 A（滑鼠點兩下）**：直接在專案資料夾找到 **`start.bat`** 點兩下，會自動啟動後端 + 前端並打開瀏覽器 **http://localhost:3000**。
+- **方法 B（單行指令）**：在專案根目錄 PowerShell 執行：
+  ```powershell
+  .\start.ps1
+  ```
+- **關閉系統**：在視窗裡按一次 **`Ctrl + C`**，就會自動把後端與前端一起乾淨關閉。
 
-### 視窗 1：啟動後端大腦（Port 8000）
-```powershell
-cd backend
-.venv\Scripts\uvicorn.exe server:app --host 127.0.0.1 --port 8000 --reload
-```
-看到 `Application startup complete.` 就代表後端啟動成功！
+### 備用：手動分開啟動 2 個視窗
+如果你想分別看後端與前端各自的終端機 Log，也可以開 2 個視窗手動啟動：
 
-### 視窗 2：啟動前端網頁（Port 3000）
-```powershell
-cd frontend
-npm run dev
-```
-看到 `Ready` 後，打開瀏覽器前往：**http://localhost:3000**
+- **視窗 1（後端，Port 8000）**：
+  ```powershell
+  cd backend
+  .venv\Scripts\uvicorn.exe server:app --host 127.0.0.1 --port 8000 --reload
+  ```
+- **視窗 2（前端，Port 3000）**：
+  ```powershell
+  cd frontend
+  npm run dev
+  ```
+打開瀏覽器前往：**http://localhost:3000**
 
-> 💡 **小提醒**：要關掉系統時，在兩個視窗各按一次 `Ctrl + C` 即可；你的持倉、餘額與成交紀錄都會自動儲存在本地 SQLite 資料庫（`backend/var/trading_desk.db`），下次打開不會遺失。
+> 💡 **小提醒**：你的持倉、餘額與成交紀錄都會自動儲存在本地 SQLite 資料庫（`backend/var/trading_desk.db`），下次打開不會遺失。
 
 ---
 
