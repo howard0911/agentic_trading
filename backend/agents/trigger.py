@@ -18,8 +18,9 @@ def evaluate_cex_trigger(
     snapshot: CexMarketSnapshot,
     force: bool,
     min_change_15m_pct: float = 0.15,
+    allow_short: bool = False,
 ) -> TriggerResult:
-    """Decide whether a CEX snapshot warrants waking the LLM pipeline."""
+    """Decide whether a CEX/US-Stock snapshot warrants waking the LLM pipeline."""
     if force:
         return TriggerResult(
             should_wake_llm=True,
@@ -27,6 +28,15 @@ def evaluate_cex_trigger(
                 f"手動觸發 {snapshot.exchange.upper()} {snapshot.symbol} "
                 f"即時分析（現價 ${snapshot.price:,.2f}，15m {snapshot.change_15m_pct:+.2f}%，"
                 f"4h {snapshot.trend_4h}，RSI {snapshot.rsi14}）。"
+            ),
+        )
+
+    if not allow_short and snapshot.trend_4h == "DOWNTREND" and snapshot.rsi14 > 35.0:
+        return TriggerResult(
+            should_wake_llm=False,
+            reason=(
+                f"{snapshot.symbol} 4h 處於下跌趨勢且未達超賣（RSI {snapshot.rsi14} > 35），"
+                "順勢濾網擋下避免逆勢接刀。"
             ),
         )
 
@@ -41,6 +51,8 @@ def evaluate_cex_trigger(
         reasons.append(f"成交量放大 {snapshot.volume_ratio}x")
     if snapshot.trend_4h == "UPTREND" and snapshot.change_15m_pct > 0:
         reasons.append("4h 多頭順勢")
+    if allow_short and snapshot.trend_4h == "DOWNTREND" and snapshot.change_15m_pct < 0:
+        reasons.append("4h 空頭順勢（可做空）")
     if snapshot.orderbook_bid_ratio is not None and snapshot.orderbook_bid_ratio >= 0.58:
         reasons.append(f"盤口買壓 {snapshot.orderbook_bid_ratio * 100:.0f}%")
 

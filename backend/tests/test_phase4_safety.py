@@ -296,6 +296,49 @@ class Phase4SafetyTests(unittest.IsolatedAsyncioTestCase):
         sig = sign_kalshi_request(ephemeral_key, "1700000000000", "POST", "/trade-api/v2/portfolio/orders")
         self.assertTrue(len(sig) > 40)
 
+    def test_binomial_and_black_scholes_binary_pricer(self) -> None:
+        from agents.binary_pricer import (
+            compute_annualized_vol_from_closes,
+            parse_crypto_price_question,
+            price_binary_option,
+        )
+
+        q1 = parse_crypto_price_question("Will Bitcoin be above $90,000 on Dec 31?")
+        self.assertIsNotNone(q1)
+        assert q1 is not None
+        self.assertEqual(q1.symbol, "BTC/USDT")
+        self.assertEqual(q1.direction, "above")
+        self.assertEqual(q1.strike_price, 90000.0)
+
+        q2 = parse_crypto_price_question("Will ETH drop below $2.5k before Friday?")
+        self.assertIsNotNone(q2)
+        assert q2 is not None
+        self.assertEqual(q2.symbol, "ETH/USDT")
+        self.assertEqual(q2.direction, "below")
+        self.assertEqual(q2.strike_price, 2500.0)
+
+        self.assertIsNone(parse_crypto_price_question("Will the Fed cut rates in May?"))
+
+        # Binomial tree and Black-Scholes must closely agree (< 0.015 difference)
+        res_itm = price_binary_option(
+            spot_price=92000.0,
+            strike_price=90000.0,
+            hours_to_expiry=24.0,
+            annual_vol=0.60,
+            direction="above",
+            market_yes_price=0.55,
+            min_edge_pct=4.0,
+            steps=100,
+        )
+        self.assertLess(abs(res_itm.binomial_yes_prob - res_itm.bs_yes_prob), 0.015)
+        self.assertGreater(res_itm.fair_yes_prob, 0.70)
+        self.assertEqual(res_itm.recommended_side, "YES")
+
+        # Realized vol stays clamped inside [0.25, 2.50]
+        vol = compute_annualized_vol_from_closes([100.0, 101.0, 99.5, 100.8, 102.1, 101.2, 103.0])
+        self.assertGreaterEqual(vol, 0.25)
+        self.assertLessEqual(vol, 2.50)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,7 @@ class ExchangeReconciler(Reconciler):
         pause_callback: Callable[[bool, str], Awaitable[None]],
         kalshi: KalshiPlugin | None = None,
         reflect_callback: Callable[[Position, str], Awaitable[str | None]] | None = None,
+        busy_check: Callable[[], bool] | None = None,
     ) -> None:
         self._db = db
         self._bus = bus
@@ -49,6 +50,7 @@ class ExchangeReconciler(Reconciler):
         self._pause_callback = pause_callback
         self._kalshi = kalshi
         self._reflect_callback = reflect_callback
+        self._busy_check = busy_check
         self._reconcile_lock = asyncio.Lock()
         self.last_warnings: list[str] = []
 
@@ -62,7 +64,17 @@ class ExchangeReconciler(Reconciler):
         local_open = [
             p for p in await self._broker.list_open_positions() if p.market == market_filter
         ]
-        local_by_symbol = {p.symbol: p for p in local_open}
+        # Auto-deduplicate any symbol that accidentally has multiple open rows (keep non-sync primary)
+        local_by_symbol: dict[str, Position] = {}
+        for pos in local_open:
+            prev = local_by_symbol.get(pos.symbol)
+            if prev is None:
+                local_by_symbol[pos.symbol] = pos
+            elif prev.client_order_id.startswith("sync_") and not pos.client_order_id.startswith("sync_"):
+                await self._db.delete_position(prev.id)
+                local_by_symbol[pos.symbol] = pos
+            else:
+                await self._db.delete_position(pos.id)
         ext_by_symbol = {ep.symbol: ep for ep in external_positions}
         protected = protected_symbols or set()
 
@@ -147,6 +159,8 @@ class ExchangeReconciler(Reconciler):
 
     async def reconcile(self, is_startup: bool = True) -> list[str]:
         """Run dual-market two-way reconciliation. Returns human-readable warnings."""
+        if not is_startup and self._busy_check is not None and self._busy_check():
+            return self.last_warnings
         if self._reconcile_lock.locked():
             return self.last_warnings
         async with self._reconcile_lock:

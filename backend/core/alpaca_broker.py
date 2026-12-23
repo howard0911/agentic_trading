@@ -12,6 +12,7 @@ import httpx
 if TYPE_CHECKING:
     from adapters.kalshi_plugin import KalshiPlugin
 
+from adapters.alpaca_stock_plugin import is_us_stock_symbol
 from adapters.models import (
     FeedEvent,
     MarketType,
@@ -124,18 +125,33 @@ class AlpacaBroker(PaperBroker):
         if order.market == MarketType.POLYMARKET:
             return await super().place_order(order)
 
-        alpaca_sym = to_alpaca_crypto_symbol(order.symbol)
-        resp = await self._client.post(
-            "/orders",
-            json={
+        is_stock = is_us_stock_symbol(order.symbol)
+        alpaca_sym = order.symbol.strip().upper() if is_stock else to_alpaca_crypto_symbol(order.symbol)
+        order_side = "sell" if order.side == TradeSide.SELL else "buy"
+        if order_side == "sell" and not is_stock:
+            raise RuntimeError("Alpaca Crypto Spot does not support shorting; only US stocks support SELL short.")
+
+        if is_stock:
+            shares = max(1, int(order.size_usd / max(order.entry_price, 0.01)))
+            order_payload: dict[str, object] = {
+                "symbol": alpaca_sym,
+                "qty": str(shares),
+                "side": order_side,
+                "type": "market",
+                "time_in_force": "day",
+                "client_order_id": order.client_order_id[:48],
+            }
+        else:
+            order_payload = {
                 "symbol": alpaca_sym,
                 "notional": f"{order.size_usd:.2f}",
-                "side": "buy",
+                "side": order_side,
                 "type": "market",
                 "time_in_force": "gtc",
-                "client_order_id": order.client_order_id,
-            },
-        )
+                "client_order_id": order.client_order_id[:48],
+            }
+
+        resp = await self._client.post("/orders", json=order_payload)
         if resp.status_code >= 400:
             raise RuntimeError(f"Alpaca order rejected HTTP {resp.status_code}: {resp.text[:240]}")
 
@@ -179,6 +195,15 @@ class AlpacaBroker(PaperBroker):
             closed_at=None,
             expires_at=order.expires_at,
         )
+        # Remove any ghost sync_* row that a background reconcile may have inserted mid-fill
+        for open_pos in await self._db.list_open_positions():
+            if (
+                open_pos.market == order.market
+                and open_pos.symbol == order.symbol
+                and open_pos.client_order_id.startswith("sync_")
+            ):
+                await self._db.delete_position(open_pos.id)
+
         await self._db.save_position(position)
 
         tag = "Alpaca 實盤" if self._is_live else "Alpaca 模擬盤"
@@ -243,7 +268,11 @@ class AlpacaBroker(PaperBroker):
 
         real_exit_price = exit_price
         if pos.market == MarketType.CEX:
-            pos_sym = to_alpaca_position_symbol(pos.symbol)
+            pos_sym = (
+                pos.symbol.strip().upper()
+                if is_us_stock_symbol(pos.symbol)
+                else to_alpaca_position_symbol(pos.symbol)
+            )
             resp = await self._client.delete(f"/positions/{pos_sym}")
             if resp.status_code in (200, 201):
                 close_order = resp.json()
@@ -283,34 +312,47 @@ class AlpacaBroker(PaperBroker):
             return []
         result: list[ExternalPosition] = []
         for item in resp.json():
-            qty = float(item.get("qty") or 0.0)
+            raw_qty = float(item.get("qty") or 0.0)
+            qty = abs(raw_qty)
             if qty <= 1e-8:
                 continue
             raw_sym = str(item.get("symbol") or "").upper()
-            base = raw_sym.removesuffix("USD").removesuffix("USDT").replace("/", "")
-            if not base:
-                continue
-            unified_sym = f"{base}/USDT"
+            asset_class = str(item.get("asset_class") or "").lower()
+            is_equity = asset_class == "us_equity"
+            if is_equity:
+                unified_sym = raw_sym
+                unit_label = "股"
+            else:
+                base = raw_sym.removesuffix("USD").removesuffix("USDT").replace("/", "")
+                if not base:
+                    continue
+                unified_sym = f"{base}/USDT"
+                unit_label = base
+
+            is_short = raw_qty < 0 or str(item.get("side") or "").lower() == "short"
+            pos_side = TradeSide.SELL if is_short else TradeSide.BUY
             entry_price = float(item.get("avg_entry_price") or 0.0)
             current_price = float(item.get("current_price") or entry_price)
             if entry_price <= 0:
                 continue
-            cost_basis = float(item.get("cost_basis") or (entry_price * qty))
-            pnl_usd = float(item.get("unrealized_pl") or ((current_price - entry_price) * qty))
+            cost_basis = abs(float(item.get("cost_basis") or (entry_price * qty)))
+            pnl_usd = float(item.get("unrealized_pl") or 0.0)
             pnl_pct = float(item.get("unrealized_plpc") or 0.0) * 100.0
+            stop_loss = round(entry_price * (1.03 if is_short else 0.97), 4)
+            take_profit = round(entry_price * (0.95 if is_short else 1.05), 4)
             result.append(
                 ExternalPosition(
                     market=MarketType.CEX,
                     symbol=unified_sym,
-                    title=f"Alpaca 同步持倉 {unified_sym} ({qty:.4f} {base})",
-                    side=TradeSide.BUY,
+                    title=f"Alpaca 同步{'空單' if is_short else '持倉'} {unified_sym} ({qty:g} {unit_label})",
+                    side=pos_side,
                     entry_price=round(entry_price, 4),
                     current_price=round(current_price, 4),
                     size_usd=round(cost_basis, 2),
                     pnl_usd=round(pnl_usd, 2),
                     pnl_pct=round(pnl_pct, 2),
-                    stop_loss=round(entry_price * 0.97, 4),
-                    take_profit=round(entry_price * 1.05, 4),
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
                     expires_at=None,
                 )
             )

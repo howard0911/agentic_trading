@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from adapters.models import MarketType, Position
+from adapters.models import MarketType, Position, TradeSide
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,7 @@ class RiskConfig:
     max_daily_loss_pct: float
     daily_llm_budget_usd: float
     max_consecutive_api_errors: int
+    max_open_cex_positions: int = 5
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ def evaluate_trade_risk(
     consecutive_api_errors: int,
     open_positions: list[Position],
     config: RiskConfig,
+    side: TradeSide = TradeSide.BUY,
 ) -> RiskDecision:
     """Deterministically validate a proposed trade; LLM cannot override any rule."""
     if consecutive_api_errors >= config.max_consecutive_api_errors:
@@ -78,6 +80,18 @@ def evaluate_trade_risk(
             reason=f"已攔截：目前已有 {symbol} 開倉部位，禁止重複加倉。",
             circuit_breaker_tripped=False,
         )
+
+    if market == MarketType.CEX:
+        open_cex_count = sum(1 for p in open_positions if p.market == MarketType.CEX)
+        if open_cex_count >= config.max_open_cex_positions:
+            return RiskDecision(
+                approved=False,
+                reason=(
+                    f"已攔截：CEX 同時開倉已達上限（{open_cex_count}/{config.max_open_cex_positions} 筆），"
+                    "避免高相關幣種同時滿倉。"
+                ),
+                circuit_breaker_tripped=False,
+            )
 
     if size_usd < min_notional_usd:
         return RiskDecision(
@@ -132,6 +146,16 @@ def evaluate_trade_risk(
                 reason=(
                     f"已攔截：Polymarket 停損 (${stop_loss:.2f}) 或停利 (${take_profit:.2f}) "
                     f"超出二元合約區間 ($0.01–$0.99) 或與進場價 (${entry_price:.2f}) 衝突。"
+                ),
+                circuit_breaker_tripped=False,
+            )
+    elif side == TradeSide.SELL:
+        if take_profit <= 0 or stop_loss <= entry_price or take_profit >= entry_price:
+            return RiskDecision(
+                approved=False,
+                reason=(
+                    f"已攔截：空單停損 ({stop_loss}) 須高於進場價 ({entry_price})，"
+                    f"停利 ({take_profit}) 須低於進場價。"
                 ),
                 circuit_breaker_tripped=False,
             )

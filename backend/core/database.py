@@ -297,6 +297,12 @@ class Database:
         row = await cursor.fetchone()
         return self._row_to_position(row) if row is not None else None
 
+    async def delete_position(self, position_id: str) -> None:
+        """Delete a duplicate/ghost synced position row by id."""
+        conn = self._require_conn()
+        await conn.execute("DELETE FROM positions WHERE id = ?", (position_id,))
+        await conn.commit()
+
     async def get_position_by_client_order_id(self, client_order_id: str) -> Position | None:
         conn = self._require_conn()
         cursor = await conn.execute(

@@ -339,25 +339,83 @@ class PaperBroker(Broker):
         return rejected
 
     async def mark_position_price(self, position_id: str, new_price: float) -> Position:
-        """Update live mark price and trigger automatic TP/SL close if breached."""
+        """Update live mark price, ratchet CEX trailing stop-loss, and auto-close on TP/SL."""
         pos = await self._db.get_position(position_id)
         if pos is None or pos.status != PositionStatus.OPEN:
             raise KeyError(f"Open position not found: {position_id}")
 
-        if new_price <= pos.stop_loss:
-            return await self.close_position(position_id, pos.stop_loss, "觸及硬停損")
-        if new_price >= pos.take_profit:
-            return await self.close_position(position_id, pos.take_profit, "觸及停利目標")
+        is_short = pos.side == TradeSide.SELL
+        if is_short:
+            if new_price >= pos.stop_loss:
+                close_label = "觸及空單移動停損保本" if pos.stop_loss <= pos.entry_price else "觸及空單硬停損"
+                return await self.close_position(position_id, pos.stop_loss, close_label)
+            if new_price <= pos.take_profit:
+                return await self.close_position(position_id, pos.take_profit, "觸及空單停利目標")
+        else:
+            if new_price <= pos.stop_loss:
+                close_label = "觸及移動停損保本" if pos.stop_loss >= pos.entry_price else "觸及硬停損"
+                return await self.close_position(position_id, pos.stop_loss, close_label)
+            if new_price >= pos.take_profit:
+                return await self.close_position(position_id, pos.take_profit, "觸及停利目標")
 
         pnl_usd, pnl_pct = compute_position_pnl(
             pos.entry_price, new_price, pos.size_usd, pos.side
         )
+
+        # Pure-Python Trailing Stop for CEX/Stock positions (ratchet stop_loss in profit direction only)
+        new_stop_loss = pos.stop_loss
+        trailing_note: str | None = None
+        if pos.market == MarketType.CEX and pos.entry_price > 0:
+            if is_short:
+                if pnl_pct >= 3.0:
+                    candidate_sl = round(new_price * 1.015, 4)
+                    if candidate_sl < pos.stop_loss * 0.999:
+                        new_stop_loss = candidate_sl
+                        trailing_note = f"{pos.symbol} 空單浮盈 +{pnl_pct:.1f}%，移動停損下調至 ${new_stop_loss:,.4f} 鎖定利潤"
+                elif pnl_pct >= 1.5:
+                    breakeven_sl = round(pos.entry_price * 0.998, 4)
+                    if breakeven_sl < pos.stop_loss * 0.999:
+                        new_stop_loss = breakeven_sl
+                        trailing_note = f"{pos.symbol} 空單浮盈 +{pnl_pct:.1f}%，停損已下移至成本保本價 ${new_stop_loss:,.4f}"
+            elif pos.side == TradeSide.BUY:
+                if pnl_pct >= 3.0:
+                    candidate_sl = round(new_price * 0.985, 4)
+                    if candidate_sl > pos.stop_loss * 1.001:
+                        new_stop_loss = candidate_sl
+                        trailing_note = f"{pos.symbol} 浮盈 +{pnl_pct:.1f}%，移動停損上調至 ${new_stop_loss:,.4f} 鎖定利潤"
+                elif pnl_pct >= 1.5:
+                    breakeven_sl = round(pos.entry_price * 1.002, 4)
+                    if breakeven_sl > pos.stop_loss * 1.001:
+                        new_stop_loss = breakeven_sl
+                        trailing_note = f"{pos.symbol} 浮盈 +{pnl_pct:.1f}%，停損已上移至成本保本價 ${new_stop_loss:,.4f}"
+
         updated = pos.model_copy(
-            update={"current_price": new_price, "pnl_usd": pnl_usd, "pnl_pct": pnl_pct}
+            update={
+                "current_price": new_price,
+                "stop_loss": new_stop_loss,
+                "pnl_usd": pnl_usd,
+                "pnl_pct": pnl_pct,
+            }
         )
         await self._db.save_position(updated)
 
         equity = await self.compute_equity()
+        if trailing_note is not None:
+            await self._bus.emit(
+                FeedEvent(
+                    id=new_id("evt"),
+                    timestamp=utc_now_iso(),
+                    type="AGENT_STEP",
+                    market=pos.market,
+                    tag="移動停損",
+                    message=trailing_note,
+                    node_id=None,
+                    status=NodeStatus.PASSED,
+                    token_cost=0.0,
+                    data={"position": updated.model_dump(), "equity": equity},
+                ),
+                persist=True,
+            )
         await self._bus.emit(
             FeedEvent(
                 id=new_id("evt"),

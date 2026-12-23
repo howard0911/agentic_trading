@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from adapters.alpaca_stock_plugin import AlpacaStockPlugin
 from adapters.cex_plugin import CexPlugin
 from adapters.kalshi_plugin import KalshiPlugin
 from adapters.models import (
@@ -53,6 +54,8 @@ class Settings(BaseSettings):
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
     cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT,DOGE/USDT,AVAX/USDT,LINK/USDT,XRP/USDT,AAVE/USDT"
+    stock_symbols: str = "SPY,QQQ,NVDA,TSLA,COIN,MSTR"
+    max_open_positions: int = 5
     scan_interval_sec: float = 30.0
     cex_trigger_change_pct: float = 0.15
     cex_api_key: str = ""
@@ -141,13 +144,23 @@ gemini_client = GeminiStructuredClient(settings.gemini_api_key, settings.gemini_
 llm_client = TieredLlmClient(groq=groq_client, gemini=gemini_client)
 
 symbols = [s.strip() for s in settings.cex_symbols.split(",") if s.strip()]
+stock_symbols = [s.strip().upper() for s in settings.stock_symbols.split(",") if s.strip()]
 risk_config = RiskConfig(
     max_single_risk_pct=settings.max_single_risk_pct,
     max_total_exposure_pct=settings.max_total_exposure_pct,
     max_daily_loss_pct=settings.max_daily_loss_pct,
     daily_llm_budget_usd=settings.daily_llm_budget,
     max_consecutive_api_errors=3,
+    max_open_cex_positions=settings.max_open_positions,
 )
+
+stock_plugin: AlpacaStockPlugin | None = None
+if settings.broker_provider == "alpaca" and settings.alpaca_api_key.strip() and settings.alpaca_api_secret.strip():
+    stock_plugin = AlpacaStockPlugin(
+        api_key=settings.alpaca_api_key,
+        api_secret=settings.alpaca_api_secret,
+        is_live=(settings.trading_mode == TradingMode.LIVE),
+    )
 
 runner: LiveCexOrchestrator | MockMultiAgentRunner
 if settings.engine_mode == "mock":
@@ -173,6 +186,8 @@ else:
         risk_config=risk_config,
         scan_interval_sec=settings.scan_interval_sec,
         cex_trigger_change_pct=settings.cex_trigger_change_pct,
+        stock_plugin=stock_plugin,
+        stock_symbols=stock_symbols,
     )
 
 
@@ -257,6 +272,11 @@ reconciler = ExchangeReconciler(
     kalshi=kalshi_plugin,
     reflect_callback=(
         runner.reflect_on_closed_position
+        if isinstance(runner, LiveCexOrchestrator)
+        else None
+    ),
+    busy_check=(
+        runner._run_lock.locked
         if isinstance(runner, LiveCexOrchestrator)
         else None
     ),
@@ -589,6 +609,7 @@ async def approve_ticket(ticket_id: str) -> dict[str, object]:
         consecutive_api_errors=int(getattr(runner, "_consecutive_api_errors", 0)),
         open_positions=open_positions,
         config=risk_config,
+        side=ticket.side,
     )
     if not risk.approved:
         await bus.emit(

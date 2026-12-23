@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from adapters.alpaca_stock_plugin import AlpacaStockPlugin, is_us_stock_symbol
 from adapters.cex_plugin import CexMarketSnapshot, CexPlugin
 from adapters.models import (
     ExecutionMode,
@@ -28,6 +29,11 @@ from adapters.models import (
     utc_now_iso,
 )
 from adapters.polymarket_plugin import PolymarketMarketSnapshot, PolymarketPlugin
+from agents.binary_pricer import (
+    compute_annualized_vol_from_closes,
+    parse_crypto_price_question,
+    price_binary_option,
+)
 from agents.llm_client import TieredLlmClient
 from agents.trigger import evaluate_cex_trigger, evaluate_polymarket_trigger
 from core.database import Database
@@ -50,7 +56,7 @@ class DebateArgument(BaseModel):
 
 
 class ChiefDecision(BaseModel):
-    action: Literal["BUY", "HOLD"]
+    action: Literal["BUY", "SELL", "HOLD"]
     confidence: float = Field(ge=0.0, le=1.0)
     size_usd: float = Field(ge=0.0)
     stop_loss_pct: float = Field(ge=0.5, le=8.0)
@@ -98,12 +104,16 @@ class LiveCexOrchestrator:
         risk_config: RiskConfig,
         scan_interval_sec: float = 30.0,
         cex_trigger_change_pct: float = 0.15,
+        stock_plugin: AlpacaStockPlugin | None = None,
+        stock_symbols: list[str] | None = None,
     ) -> None:
         self._db = db
         self._bus = bus
         self._broker = broker
         self._cex = cex
         self._polymarket = polymarket
+        self._stock_plugin = stock_plugin
+        self._stock_symbols = stock_symbols or []
         self._llm = llm
         self._notifier = notifier
         self._symbols = symbols
@@ -126,6 +136,8 @@ class LiveCexOrchestrator:
         self._pm_last_run: dict[str, tuple[float, float]] = {}
         self._cex_last_run: dict[str, float] = {}
         self._cex_cooldown_sec = 120.0
+        self._sl_cooldown_until: dict[str, float] = {}
+        self._sl_cooldown_sec = 1800.0
         self._pm_cooldown_sec = 1800.0
         self._pm_min_price_move = 0.02
         self._run_lock = asyncio.Lock()
@@ -144,6 +156,8 @@ class LiveCexOrchestrator:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
         await self._cex.close()
+        if self._stock_plugin is not None:
+            await self._stock_plugin.close()
         if self._polymarket is not None:
             await self._polymarket.close()
 
@@ -257,32 +271,54 @@ class LiveCexOrchestrator:
         if self._run_lock.locked():
             return
         async with self._run_lock:
+            is_stock = is_us_stock_symbol(symbol)
             try:
-                snapshot = await self._cex.fetch_market_snapshot(symbol)
+                if is_stock:
+                    if self._stock_plugin is None or not self._stock_plugin.enabled:
+                        raise RuntimeError("Alpaca 美股行情插件未啟用。")
+                    snapshot = await self._stock_plugin.fetch_market_snapshot(symbol)
+                else:
+                    snapshot = await self._cex.fetch_market_snapshot(symbol)
                 self._consecutive_api_errors = 0
             except Exception as exc:
                 self._consecutive_api_errors += 1
-                logger.warning("CEX snapshot failed", extra={"symbol": symbol, "error": str(exc)})
+                logger.warning("CEX/Stock snapshot failed", extra={"symbol": symbol, "error": str(exc)})
                 await self._set_node(
                     "trigger",
                     NodeStatus.BLOCKED,
-                    f"讀取 {self._cex.exchange_id} {symbol} 行情失敗（連續第 {self._consecutive_api_errors} 次）：{exc}",
+                    f"讀取 {symbol} 行情失敗（連續第 {self._consecutive_api_errors} 次）：{exc}",
                     "行情異常",
                     None,
                     0.0,
                 )
                 return
 
+            if not force:
+                sl_until = self._sl_cooldown_until.get(symbol, 0.0)
+                if sl_until > time.monotonic():
+                    remain_min = max(1, int((sl_until - time.monotonic()) // 60) + 1)
+                    await self._set_node(
+                        "trigger",
+                        NodeStatus.IDLE,
+                        f"{symbol} 剛觸發停損冷卻中（剩約 {remain_min} 分鐘），暫不進場接飛刀。",
+                        "停損冷卻",
+                        None,
+                        0.0,
+                    )
+                    return
+
             trigger = evaluate_cex_trigger(
                 snapshot,
                 force=force,
                 min_change_15m_pct=self._cex_trigger_change_pct,
+                allow_short=is_stock,
             )
             if not trigger.should_wake_llm:
                 await self._set_node("trigger", NodeStatus.IDLE, trigger.reason, "免費濾網", None, 0.0)
                 return
 
-            await self._reset_pipeline(f"{self._cex.exchange_id.upper()} {symbol}", MarketType.CEX)
+            venue_label = "ALPACA 美股" if is_stock else self._cex.exchange_id.upper()
+            await self._reset_pipeline(f"{venue_label} {symbol}", MarketType.CEX)
             await self._set_node("trigger", NodeStatus.PASSED, trigger.reason, "免費濾網", None, 0.0)
 
             if not self._llm.enabled:
@@ -379,16 +415,24 @@ class LiveCexOrchestrator:
             equity = await self._broker.compute_equity()
 
             try:
-                chief_res = await self._llm.generate_structured(
-                    system_instruction=(
-                        "You are an active, balanced intraday swing Portfolio Manager for a crypto desk "
+                chief_instruction = (
+                    "You are an active, balanced intraday swing Portfolio Manager for a US stock & crypto-proxy desk (long AND short enabled) "
+                    "protected by strict deterministic stop-losses and risk caps. "
+                    "Decide BUY (go long), SELL (short sell on bearish trend/breakdown), or HOLD. "
+                    "Prefer BUY on bullish setups or SELL on bearish breakdowns with >= 1.5x reward/risk using 4%-7% equity size_usd (strictly <= 8% and >= min_notional) "
+                    "and clean stop_loss_pct (2%-4%) & take_profit_pct (3.5%-7%). Explain clearly in Traditional Chinese."
+                    if is_stock
+                    else (
+                        "You are an active, balanced intraday swing Portfolio Manager for a spot crypto desk (long-only) "
                         "protected by strict deterministic stop-losses and risk caps. "
-                        "Decide BUY or HOLD. Do not default to HOLD merely because macro sentiment is fearful or sideways; "
-                        "when price shows a reasonable bounce, support hold, or momentum setup with >= 1.5x reward/risk, "
-                        "prefer BUY with a measured 2%-5% equity size_usd (strictly <= 8% and >= min_notional) and a clean stop_loss_pct (1.5%-4%) & take_profit_pct (3%-8%). "
+                        "Decide BUY or HOLD ONLY (never SELL). When price shows a reasonable bounce, support hold, or momentum setup with >= 1.5x reward/risk, "
+                        "prefer BUY with a measured 4%-7% equity size_usd (strictly <= 8% and >= min_notional) and a clean stop_loss_pct (2%-4%) & take_profit_pct (3.5%-7%). "
                         "Only choose HOLD when price is breaking down sharply or right below heavy resistance. "
                         "Explain clearly in Traditional Chinese."
-                    ),
+                    )
+                )
+                chief_res = await self._llm.generate_structured(
+                    system_instruction=chief_instruction,
                     user_prompt=(
                         f"Account equity: ${equity:.2f}, cash: ${balance:.2f}, min_notional: ${snapshot.min_notional_usd:.2f}\n"
                         f"Market:\n{market_context}\n"
@@ -415,20 +459,31 @@ class LiveCexOrchestrator:
                 chief_res.cost_usd,
             )
 
-            if decision.action == "HOLD":
+            if decision.action == "HOLD" or (decision.action == "SELL" and not is_stock):
                 await self._set_node(
                     "risk",
                     NodeStatus.PASSED,
-                    f"主腦決定觀望（HOLD），本次不建立新倉位。",
+                    "主腦決定觀望（HOLD），本次不建立新倉位。",
                     "觀望",
                     decision.confidence,
                     0.0,
                 )
                 return
 
-            # 4. Pure-Python Deterministic RiskManager
-            stop_loss = round(snapshot.price * (1.0 - decision.stop_loss_pct / 100.0), 4)
-            take_profit = round(snapshot.price * (1.0 + decision.take_profit_pct / 100.0), 4)
+            # 4. Pure-Python Deterministic RiskManager + ATR Anti-Wick SL & Realistic TP
+            trade_side = TradeSide.SELL if decision.action == "SELL" else TradeSide.BUY
+            atr_floor_sl_pct = min(6.0, max(2.2, round(snapshot.atr_14_pct * 1.2, 2)))
+            effective_sl_pct = min(6.0, max(decision.stop_loss_pct, atr_floor_sl_pct))
+            min_tp_pct = round(effective_sl_pct * 1.6, 2)
+            max_tp_pct = round(effective_sl_pct * 2.2, 2)
+            effective_tp_pct = min(max_tp_pct, max(decision.take_profit_pct, min_tp_pct))
+
+            if trade_side == TradeSide.SELL:
+                stop_loss = round(snapshot.price * (1.0 + effective_sl_pct / 100.0), 4)
+                take_profit = round(snapshot.price * (1.0 - effective_tp_pct / 100.0), 4)
+            else:
+                stop_loss = round(snapshot.price * (1.0 - effective_sl_pct / 100.0), 4)
+                take_profit = round(snapshot.price * (1.0 + effective_tp_pct / 100.0), 4)
             size_usd = round(decision.size_usd, 2)
             open_positions = await self._broker.list_open_positions()
             balance, initial_balance, daily_cost = await self._db.get_account_state()
@@ -449,6 +504,7 @@ class LiveCexOrchestrator:
                 consecutive_api_errors=self._consecutive_api_errors,
                 open_positions=open_positions,
                 config=self._risk_config,
+                side=trade_side,
             )
             if not risk.approved:
                 await self._set_node("risk", NodeStatus.BLOCKED, risk.reason, "風控攔截", None, 0.0)
@@ -475,7 +531,7 @@ class LiveCexOrchestrator:
 
             # 5. Execution Gate (Ticket Mode vs Auto Paper Mode)
             client_order_id = new_id("ord")
-            title = f"{self._cex.exchange_id.upper()} {symbol} ({decision.action})"
+            title = f"{venue_label} {symbol} ({decision.action})"
             if self.execution_mode == ExecutionMode.TICKET:
                 ticket = ExecutionTicket(
                     id=new_id("tkt"),
@@ -483,7 +539,7 @@ class LiveCexOrchestrator:
                     market=MarketType.CEX,
                     symbol=symbol,
                     title=title,
-                    side=TradeSide.BUY,
+                    side=trade_side,
                     entry_price=snapshot.price,
                     size_usd=size_usd,
                     stop_loss=stop_loss,
@@ -508,7 +564,7 @@ class LiveCexOrchestrator:
                     market=MarketType.CEX,
                     symbol=symbol,
                     title=title,
-                    side=TradeSide.BUY,
+                    side=trade_side,
                     entry_price=snapshot.price,
                     size_usd=size_usd,
                     stop_loss=stop_loss,
@@ -576,6 +632,26 @@ class LiveCexOrchestrator:
             await self._set_node(
                 "trigger", NodeStatus.PASSED, trigger.reason, "免費濾網", None, 0.0, market=MarketType.POLYMARKET
             )
+
+            # Fast-path ($0 LLM): Pure-Python Binomial Tree + Black-Scholes for crypto price threshold markets
+            parsed_crypto = parse_crypto_price_question(clean_q)
+            if (
+                parsed_crypto is not None
+                and snapshot.hours_to_expiry is not None
+                and snapshot.hours_to_expiry > 0
+            ):
+                handled = await self._run_quant_binary_path(
+                    snapshot=snapshot,
+                    pm_symbol=pm_symbol,
+                    pm_vendor=pm_vendor,
+                    clean_q=clean_q,
+                    is_kalshi=is_kalshi,
+                    crypto_symbol=parsed_crypto.symbol,
+                    direction=parsed_crypto.direction,
+                    strike_price=parsed_crypto.strike_price,
+                )
+                if handled:
+                    return
 
             if not self._llm.enabled:
                 msg = (
@@ -871,6 +947,157 @@ class LiveCexOrchestrator:
                     f"[自動模擬成交] {title} ${size_usd:.0f} @ ${entry_price:.2f}"
                 )
 
+    async def _run_quant_binary_path(
+        self,
+        snapshot: PolymarketMarketSnapshot,
+        pm_symbol: str,
+        pm_vendor: str,
+        clean_q: str,
+        is_kalshi: bool,
+        crypto_symbol: str,
+        direction: Literal["above", "below"],
+        strike_price: float,
+    ) -> bool:
+        """Pure-Python ($0 LLM) Binomial Tree + Black-Scholes pricing path for crypto binary markets."""
+        try:
+            closes_1h = await self._cex.fetch_1h_closes(crypto_symbol, limit=48)
+            spot_price = closes_1h[-1] if closes_1h else await self._cex.fetch_last_price(crypto_symbol)
+            annual_vol = compute_annualized_vol_from_closes(closes_1h)
+        except Exception as exc:
+            logger.debug("Quant binary pricer fallback to LLM", extra={"symbol": crypto_symbol, "error": str(exc)})
+            return False
+
+        pricing = price_binary_option(
+            spot_price=spot_price,
+            strike_price=strike_price,
+            hours_to_expiry=float(snapshot.hours_to_expiry or 1.0),
+            annual_vol=annual_vol,
+            direction=direction,
+            market_yes_price=snapshot.yes_price,
+            min_edge_pct=4.0,
+            steps=100,
+        )
+        dir_zh = "高於" if direction == "above" else "低於"
+        quant_summary = (
+            f"[數學定價 · $0 LLM] {crypto_symbol} 現價 ${spot_price:,.2f} vs 目標 {dir_zh} ${strike_price:,.2f}"
+            f"（年化波動 {annual_vol * 100:.0f}%、剩 {pricing.hours_to_expiry:.1f}h）｜"
+            f"二項樹 {pricing.binomial_yes_prob * 100:.1f}% / BS {pricing.bs_yes_prob * 100:.1f}% "
+            f"vs 盤口 {pricing.market_yes_price * 100:.1f}% → Edge {pricing.edge_pct:+.1f}%"
+        )
+        await self._set_node(
+            "pm_analyst",
+            NodeStatus.PASSED,
+            quant_summary,
+            "數學定價",
+            min(0.95, max(0.5, 0.5 + abs(pricing.edge_pct) / 40.0)),
+            0.0,
+            market=MarketType.POLYMARKET,
+        )
+        bull_note = f"模型公允 YES 勝率 {pricing.fair_yes_prob * 100:.1f}%（盤口 {pricing.market_yes_price * 100:.1f}%）。"
+        bear_note = f"短期加密波動率 {annual_vol * 100:.0f}%，需防突發消息肥尾跳空，採小倉位控管。"
+        await self._set_node("bull", NodeStatus.PASSED, bull_note, "量化看多", None, 0.0, market=MarketType.POLYMARKET)
+        await self._set_node("bear", NodeStatus.PASSED, bear_note, "量化風險", None, 0.0, market=MarketType.POLYMARKET)
+
+        if pricing.recommended_side == "HOLD":
+            hold_msg = f"[HOLD · $0 LLM] 數學期望值差僅 {pricing.edge_pct:+.1f}%（未達 ±4.0% 門檻），不追單。"
+            await self._set_node("chief", NodeStatus.PASSED, hold_msg, "量化決策", 0.5, 0.0, market=MarketType.POLYMARKET)
+            await self._set_node("risk", NodeStatus.PASSED, "期望值不足，觀望不開倉。", "觀望", 0.5, 0.0, market=MarketType.POLYMARKET)
+            return True
+
+        side = TradeSide.YES if pricing.recommended_side == "YES" else TradeSide.NO
+        entry_price = snapshot.yes_price if side == TradeSide.YES else snapshot.no_price
+        balance, initial_balance, daily_cost = await self._db.get_account_state()
+        equity = await self._broker.compute_equity()
+        pm_available_cash = balance
+        if is_kalshi and getattr(self._polymarket, "can_trade", False):
+            try:
+                pm_available_cash = await self._polymarket.fetch_balance_usd()  # type: ignore[attr-defined]
+            except Exception:
+                pm_available_cash = min(balance, 100.0)
+        pm_max_size = round(max(5.0, min(equity * 0.06, pm_available_cash * 0.25)), 2)
+        kelly_scale = min(1.0, max(0.35, abs(pricing.edge_pct) / 15.0))
+        size_usd = round(max(5.0, min(pm_max_size, pm_max_size * kelly_scale)), 2)
+        stop_loss = round(max(0.02, entry_price - 0.14), 3)
+        take_profit = round(min(0.98, entry_price + 0.18), 3)
+        confidence = round(min(0.92, 0.55 + abs(pricing.edge_pct) / 35.0), 2)
+        reason_zh = (
+            f"二項樹/BS 定價 Edge {pricing.edge_pct:+.1f}%，以 ${entry_price:.2f} 買入 {side.value}（$0 LLM）。"
+        )
+        await self._set_node(
+            "chief",
+            NodeStatus.PASSED,
+            f"[{side.value} · $0 數學定價] {reason_zh}（信心 {int(confidence * 100)}%）",
+            "量化決策",
+            confidence,
+            0.0,
+            market=MarketType.POLYMARKET,
+        )
+
+        open_positions = await self._broker.list_open_positions()
+        risk = evaluate_trade_risk(
+            market=MarketType.POLYMARKET,
+            symbol=pm_symbol,
+            size_usd=size_usd,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            min_notional_usd=5.0,
+            balance_usd=balance,
+            equity_usd=equity,
+            initial_balance_usd=initial_balance,
+            daily_llm_cost_usd=daily_cost,
+            consecutive_api_errors=self._consecutive_api_errors,
+            open_positions=open_positions,
+            config=self._risk_config,
+            side=side,
+        )
+        if not risk.approved:
+            await self._set_node("risk", NodeStatus.BLOCKED, risk.reason, "風控攔截", None, 0.0, market=MarketType.POLYMARKET)
+            return True
+
+        await self._set_node("risk", NodeStatus.PASSED, risk.reason, "風控通過", None, 0.0, market=MarketType.POLYMARKET)
+        client_order_id = new_id("ord")
+        title = f"{pm_vendor}: {clean_q[:72]} ({side.value})"
+        if self.execution_mode == ExecutionMode.TICKET:
+            ticket = ExecutionTicket(
+                id=new_id("tkt"),
+                client_order_id=client_order_id,
+                market=MarketType.POLYMARKET,
+                symbol=pm_symbol,
+                title=title,
+                side=side,
+                entry_price=entry_price,
+                size_usd=size_usd,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                confidence=confidence,
+                bull_summary=bull_note,
+                bear_summary=bear_note,
+                chief_reason=reason_zh,
+                status=TicketStatus.PENDING,
+                created_at=utc_now_iso(),
+                expires_at=snapshot.end_date,
+            )
+            await self._set_node("gate", NodeStatus.RUNNING, f"已產生量化工單 {ticket.id}，等待核准...", "待審工單", confidence, 0.0, market=MarketType.POLYMARKET)
+            await self._broker.create_ticket(ticket)
+        else:
+            order = OrderRequest(
+                client_order_id=client_order_id,
+                market=MarketType.POLYMARKET,
+                symbol=pm_symbol,
+                title=title,
+                side=side,
+                entry_price=entry_price,
+                size_usd=size_usd,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                reason=reason_zh,
+                expires_at=snapshot.end_date,
+            )
+            await self._broker.place_order(order)
+            await self._set_node("gate", NodeStatus.PASSED, f"量化自動成交：{pm_symbol} ({side.value}) ${size_usd:.0f} @ ${entry_price:.2f}", "自動成交", confidence, 0.0, market=MarketType.POLYMARKET)
+        return True
+
     async def reflect_on_closed_position(self, pos: Position, exit_reason: str) -> str | None:
         """Low-frequency post-trade Reflector Agent that distills one reusable lesson into SQLite."""
         if not self._llm.enabled:
@@ -940,19 +1167,31 @@ class LiveCexOrchestrator:
             return None
 
     async def _pick_best_cex_symbol(self) -> str:
-        """Pick the most active non-held CEX symbol outside short cooldown instead of blind rotation."""
+        """Pick the most active non-held Crypto or open-hours US Stock symbol."""
         open_positions = await self._broker.list_open_positions()
         held_symbols = {p.symbol for p in open_positions if p.market == MarketType.CEX}
         now_mono = time.monotonic()
 
+        active_universe = list(self._symbols)
+        if self._stock_plugin is not None and self._stock_symbols:
+            if await self._stock_plugin.is_market_open():
+                active_universe.extend(self._stock_symbols)
+
         candidates = [
             sym
-            for sym in self._symbols
+            for sym in active_universe
             if sym not in held_symbols
             and (now_mono - self._cex_last_run.get(sym, 0.0)) >= self._cex_cooldown_sec
+            and self._sl_cooldown_until.get(sym, 0.0) <= now_mono
         ]
         if not candidates:
-            candidates = [sym for sym in self._symbols if sym not in held_symbols] or list(self._symbols)
+            candidates = [
+                sym
+                for sym in active_universe
+                if sym not in held_symbols and self._sl_cooldown_until.get(sym, 0.0) <= now_mono
+            ]
+        if not candidates:
+            candidates = [sym for sym in active_universe if sym not in held_symbols] or active_universe
 
         if self.market_quotes:
             ranked = sorted(
@@ -1003,6 +1242,19 @@ class LiveCexOrchestrator:
                     except Exception as exc:
                         logger.warning("Market ticker failed", extra={"symbol": sym, "error": str(exc)})
 
+                if self._stock_plugin is not None and self._stock_symbols:
+                    if tick_count % 2 == 0:
+                        try:
+                            stock_quotes = await self._stock_plugin.fetch_ticker_quotes(self._stock_symbols)
+                            for sq in stock_quotes:
+                                self.market_quotes[sq.symbol] = sq
+                        except Exception as exc:
+                            logger.warning("Stock ticker failed", extra={"error": str(exc)})
+                    for sym in self._stock_symbols:
+                        cached_sq = self.market_quotes.get(sym)
+                        if cached_sq is not None:
+                            quotes_list.append(cached_sq)
+
                 if self._polymarket is not None and tick_count % 5 == 0:
                     try:
                         pm_list = await self._polymarket.fetch_top_quotes(
@@ -1043,16 +1295,21 @@ class LiveCexOrchestrator:
                         if pos.market == MarketType.CEX:
                             try:
                                 cached = self.market_quotes.get(pos.symbol)
-                                live_price = (
-                                    cached.price
-                                    if cached is not None
-                                    else await self._cex.fetch_last_price(pos.symbol)
-                                )
+                                if cached is not None:
+                                    live_price = cached.price
+                                elif is_us_stock_symbol(pos.symbol) and self._stock_plugin is not None:
+                                    live_price = await self._stock_plugin.fetch_last_price(pos.symbol)
+                                else:
+                                    live_price = await self._cex.fetch_last_price(pos.symbol)
                                 updated = await self._broker.mark_position_price(pos.id, live_price)
                                 if updated.status.value == "closed":
                                     await self._notifier.send(
                                         f"[自動平倉] {updated.symbol} @ ${updated.current_price:,.2f} PnL ${updated.pnl_usd:+.2f}"
                                     )
+                                    if updated.pnl_usd < 0:
+                                        self._sl_cooldown_until[updated.symbol] = (
+                                            time.monotonic() + self._sl_cooldown_sec
+                                        )
                                     exit_reason = "觸及停利目標" if updated.pnl_usd >= 0 else "觸及硬停損"
                                     asyncio.create_task(
                                         self.reflect_on_closed_position(updated, exit_reason),

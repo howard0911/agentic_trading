@@ -183,6 +183,11 @@ class CexPlugin:
             raise RuntimeError(f"No last price returned by {self._exchange_id} for {symbol}")
         return float(last)
 
+    async def fetch_1h_closes(self, symbol: str, limit: int = 48) -> list[float]:
+        """Fetch recent 1h closing prices for realized volatility calculation."""
+        ohlcv = await self._client.fetch_ohlcv(symbol, timeframe="1h", limit=limit)
+        return [float(c[4]) for c in ohlcv if len(c) >= 5]
+
     async def fetch_ticker_quote(self, symbol: str) -> MarketQuote:
         """Fetch live spot ticker quote (price, 24h change, 24h high/low)."""
         ticker = await self._client.fetch_ticker(symbol)

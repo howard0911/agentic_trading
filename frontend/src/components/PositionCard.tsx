@@ -45,11 +45,11 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
         <div className="divide-y divide-[#1d1d21]">
           <AnimatePresence>
             {positions.map((pos) => {
-              const range = Math.max(0.0001, pos.take_profit - pos.stop_loss);
-              const ratio = Math.max(
-                0,
-                Math.min(1, (pos.current_price - pos.stop_loss) / range)
-              );
+              const isShort = pos.side === "SELL";
+              const rawRatio = isShort
+                ? (pos.stop_loss - pos.current_price) / Math.max(0.0001, pos.stop_loss - pos.take_profit)
+                : (pos.current_price - pos.stop_loss) / Math.max(0.0001, pos.take_profit - pos.stop_loss);
+              const ratio = Math.max(0, Math.min(1, rawRatio));
               const nearStop = ratio < 0.25;
               const isProfit = pos.pnl_usd >= 0;
 
@@ -71,7 +71,9 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                           ? pos.title.includes("Kalshi")
                             ? "Kalshi"
                             : "Polymarket"
-                          : "CEX"}
+                          : pos.symbol.includes("/")
+                            ? "CEX"
+                            : "美股"}
                       </span>
                       <span className="font-mono text-sm font-semibold text-zinc-100">
                         {pos.symbol}
@@ -80,12 +82,12 @@ export function PositionCardList({ positions }: { positions: Position[] }) {
                         className={`font-mono text-xs font-medium tabular-nums ${
                           pos.side === "YES"
                             ? "text-emerald-400"
-                            : pos.side === "NO"
+                            : pos.side === "NO" || pos.side === "SELL"
                               ? "text-rose-400"
                               : "text-zinc-400"
                         }`}
                       >
-                        {pos.side} · ${pos.size_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                        {pos.side === "SELL" ? "空單 SELL" : pos.side} · ${pos.size_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
                       </span>
                       {pos.market === "polymarket" && formatExpiryCountdown(pos.expires_at) && (
                         <span className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-400">
