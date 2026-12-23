@@ -138,6 +138,8 @@ export interface SnapshotResponse {
   mode: TradingMode;
   execution_mode: ExecutionMode;
   paused: boolean;
+  cex_trading_enabled?: boolean;
+  pm_trading_enabled?: boolean;
   balance: number;
   equity: number;
   initial_balance: number;

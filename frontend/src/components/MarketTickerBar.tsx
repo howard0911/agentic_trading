@@ -162,13 +162,31 @@ function PredictionRow({
 }
 
 export function MarketTickerBar() {
-  const { marketQuotes, polymarketQuotes, paused, triggerNow } = useBotStore();
+  const {
+    marketQuotes,
+    polymarketQuotes,
+    paused,
+    cexTradingEnabled,
+    pmTradingEnabled,
+    triggerNow,
+  } = useBotStore();
 
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       <div className="rounded-md border border-[#222226] bg-[#111113] lg:col-span-6">
         <div className="flex items-center justify-between border-b border-[#222226] px-4 py-2.5">
-          <h2 className="text-xs font-semibold text-zinc-100">CEX 現貨行情</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-semibold text-zinc-100">CEX 現貨行情</h2>
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                cexTradingEnabled
+                  ? "bg-emerald-500/10 text-emerald-400"
+                  : "bg-zinc-900 text-zinc-500"
+              }`}
+            >
+              {cexTradingEnabled ? "自動交易中" : "已關閉交易"}
+            </span>
+          </div>
           <span className="font-mono text-xs text-zinc-500">每 3 秒更新</span>
         </div>
 
@@ -192,7 +210,18 @@ export function MarketTickerBar() {
 
       <div className="rounded-md border border-[#222226] bg-[#111113] lg:col-span-6">
         <div className="flex items-center justify-between border-b border-[#222226] px-4 py-2.5">
-          <h2 className="text-xs font-semibold text-zinc-100">熱門預測市場</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-semibold text-zinc-100">熱門預測市場</h2>
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                pmTradingEnabled
+                  ? "bg-emerald-500/10 text-emerald-400"
+                  : "bg-zinc-900 text-zinc-500"
+              }`}
+            >
+              {pmTradingEnabled ? "自動交易中" : "已關閉交易"}
+            </span>
+          </div>
           <span className="font-mono text-xs text-zinc-500">YES / NO 即時賠率</span>
         </div>
 

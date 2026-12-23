@@ -231,6 +231,8 @@ class SnapshotResponse(BaseModel):
     mode: TradingMode
     execution_mode: ExecutionMode
     paused: bool
+    cex_trading_enabled: bool = True
+    pm_trading_enabled: bool = True
     balance: float
     equity: float
     initial_balance: float

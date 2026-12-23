@@ -17,7 +17,7 @@ class TriggerResult:
 def evaluate_cex_trigger(
     snapshot: CexMarketSnapshot,
     force: bool,
-    min_change_15m_pct: float = 0.25,
+    min_change_15m_pct: float = 0.15,
 ) -> TriggerResult:
     """Decide whether a CEX snapshot warrants waking the LLM pipeline."""
     if force:
@@ -33,12 +33,16 @@ def evaluate_cex_trigger(
     reasons: list[str] = []
     if abs(snapshot.change_15m_pct) >= min_change_15m_pct:
         reasons.append(f"15m 波動 {snapshot.change_15m_pct:+.2f}%")
-    if snapshot.rsi14 <= 38.0:
+    if snapshot.rsi14 <= 42.0:
         reasons.append(f"RSI 偏低 ({snapshot.rsi14})")
-    elif snapshot.rsi14 >= 65.0:
-        reasons.append(f"RSI 偏熱 ({snapshot.rsi14})")
-    if snapshot.volume_ratio >= 1.35:
+    elif snapshot.rsi14 >= 60.0:
+        reasons.append(f"RSI 轉強 ({snapshot.rsi14})")
+    if snapshot.volume_ratio >= 1.25:
         reasons.append(f"成交量放大 {snapshot.volume_ratio}x")
+    if snapshot.trend_4h == "UPTREND" and snapshot.change_15m_pct > 0:
+        reasons.append("4h 多頭順勢")
+    if snapshot.orderbook_bid_ratio is not None and snapshot.orderbook_bid_ratio >= 0.58:
+        reasons.append(f"盤口買壓 {snapshot.orderbook_bid_ratio * 100:.0f}%")
 
     if reasons:
         return TriggerResult(

@@ -13,8 +13,11 @@ export function ModeBanner() {
     mode,
     executionMode,
     paused,
+    cexTradingEnabled,
+    pmTradingEnabled,
     toggleKillSwitch,
     setExecutionMode,
+    setMarketEnabled,
     triggerNow,
   } = useBotStore();
 
@@ -78,6 +81,47 @@ export function ModeBanner() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="交易市場開關"
+            className="flex items-center gap-0.5 rounded border border-[#222226] bg-[#111113] p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={cexTradingEnabled}
+              onClick={() => void setMarketEnabled("cex", !cexTradingEnabled)}
+              className={`flex min-h-8 items-center gap-1.5 rounded-sm px-2.5 py-1 font-medium transition ${
+                cexTradingEnabled
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  cexTradingEnabled ? "bg-emerald-500" : "bg-zinc-600"
+                }`}
+              />
+              CEX
+            </button>
+            <button
+              type="button"
+              aria-pressed={pmTradingEnabled}
+              onClick={() => void setMarketEnabled("polymarket", !pmTradingEnabled)}
+              className={`flex min-h-8 items-center gap-1.5 rounded-sm px-2.5 py-1 font-medium transition ${
+                pmTradingEnabled
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  pmTradingEnabled ? "bg-emerald-500" : "bg-zinc-600"
+                }`}
+              />
+              預測市場
+            </button>
+          </div>
+
           <div className="flex rounded border border-[#222226] bg-[#111113] p-0.5 text-xs">
             <button
               type="button"

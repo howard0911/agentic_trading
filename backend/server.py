@@ -52,9 +52,9 @@ class Settings(BaseSettings):
     broker_provider: Literal["paper", "alpaca", "ccxt"] = "paper"
     engine_mode: Literal["live_data", "mock"] = "live_data"
     cex_exchange: str = "binanceus"
-    cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT,DOGE/USDT,AVAX/USDT,LINK/USDT"
+    cex_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT,DOGE/USDT,AVAX/USDT,LINK/USDT,XRP/USDT,AAVE/USDT"
     scan_interval_sec: float = 30.0
-    cex_trigger_change_pct: float = 0.25
+    cex_trigger_change_pct: float = 0.15
     cex_api_key: str = ""
     cex_api_secret: str = ""
     alpaca_api_key: str = ""
@@ -298,9 +298,14 @@ class ExecutionModeRequest(BaseModel):
     execution_mode: ExecutionMode
 
 
+class MarketToggleRequest(BaseModel):
+    cex_enabled: bool
+    pm_enabled: bool
+
+
 class TriggerRequest(BaseModel):
     symbol: str | None = None
-    market: MarketType = MarketType.CEX
+    market: MarketType | None = None
 
 
 class DeleteHistoryRequest(BaseModel):
@@ -368,6 +373,8 @@ async def health() -> dict[str, object]:
         "telegram_ready": notifier.enabled,
         "paused": runner.paused,
         "execution_mode": runner.execution_mode.value,
+        "cex_trading_enabled": bool(getattr(runner, "cex_trading_enabled", True)),
+        "pm_trading_enabled": bool(getattr(runner, "pm_trading_enabled", settings.polymarket_enabled)),
         "started_at": STARTED_AT,
         "uptime_seconds": int(time.monotonic() - STARTED_MONOTONIC),
         "open_positions": len(positions),
@@ -393,6 +400,8 @@ async def get_snapshot() -> SnapshotResponse:
         mode=settings.trading_mode,
         execution_mode=runner.execution_mode,
         paused=runner.paused,
+        cex_trading_enabled=bool(getattr(runner, "cex_trading_enabled", True)),
+        pm_trading_enabled=bool(getattr(runner, "pm_trading_enabled", settings.polymarket_enabled)),
         balance=balance,
         equity=equity,
         initial_balance=initial_balance,
@@ -416,6 +425,41 @@ async def run_reconcile() -> dict[str, object]:
     return {"status": "warnings" if warnings else "clean", "warnings": warnings}
 
 
+@app.post("/api/control/markets", dependencies=[Depends(require_auth)])
+async def set_market_toggles(body: MarketToggleRequest) -> dict[str, object]:
+    """Toggle CEX and Prediction Market automated trading independently at runtime."""
+    if hasattr(runner, "cex_trading_enabled"):
+        runner.cex_trading_enabled = body.cex_enabled  # type: ignore[attr-defined]
+    if hasattr(runner, "pm_trading_enabled"):
+        runner.pm_trading_enabled = body.pm_enabled and settings.polymarket_enabled  # type: ignore[attr-defined]
+
+    cex_on = bool(getattr(runner, "cex_trading_enabled", body.cex_enabled))
+    pm_on = bool(getattr(runner, "pm_trading_enabled", body.pm_enabled))
+    cex_text = "開啟" if cex_on else "關閉"
+    pm_text = "開啟" if pm_on else "關閉"
+    await bus.emit(
+        FeedEvent(
+            id=new_id("evt"),
+            timestamp=utc_now_iso(),
+            type="SYSTEM_STATUS",
+            market=MarketType.SYSTEM,
+            tag="市場開關",
+            message=f"自動交易市場更新：CEX {cex_text} · 預測市場 {pm_text}",
+            node_id=None,
+            status=None,
+            token_cost=0.0,
+            data={
+                "paused": runner.paused,
+                "execution_mode": runner.execution_mode.value,
+                "cex_trading_enabled": cex_on,
+                "pm_trading_enabled": pm_on,
+            },
+        ),
+        persist=True,
+    )
+    return {"cex_trading_enabled": cex_on, "pm_trading_enabled": pm_on}
+
+
 @app.post("/api/trigger-now", dependencies=[Depends(require_auth)])
 async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
     """Run one immediate real-market multi-agent analysis cycle without waiting for the timer."""
@@ -424,7 +468,15 @@ async def trigger_now(body: TriggerRequest | None = None) -> dict[str, object]:
     if not isinstance(runner, LiveCexOrchestrator):
         return {"status": "mock_mode_active"}
     target = body.symbol if body is not None else None
-    market = body.market if body is not None else MarketType.CEX
+    requested_market = body.market if body is not None else None
+    if requested_market is not None:
+        market = requested_market
+    elif runner.cex_trading_enabled:
+        market = MarketType.CEX
+    elif runner.pm_trading_enabled and settings.polymarket_enabled:
+        market = MarketType.POLYMARKET
+    else:
+        raise HTTPException(status_code=400, detail="請先開啟至少一個交易市場（CEX 或預測市場）。")
     if market == MarketType.POLYMARKET and not settings.polymarket_enabled:
         raise HTTPException(status_code=400, detail="Polymarket 插件目前未啟用。")
     asyncio.create_task(runner.trigger_now(target, market))

@@ -57,6 +57,8 @@ interface BotStore {
   mode: TradingMode;
   executionMode: ExecutionMode;
   paused: boolean;
+  cexTradingEnabled: boolean;
+  pmTradingEnabled: boolean;
   balance: number;
   equity: number;
   initialBalance: number;
@@ -78,6 +80,7 @@ interface BotStore {
   connectWs: () => () => void;
   toggleKillSwitch: () => Promise<void>;
   setExecutionMode: (mode: ExecutionMode) => Promise<void>;
+  setMarketEnabled: (market: "cex" | "polymarket", enabled: boolean) => Promise<void>;
   triggerNow: (symbol?: string, market?: MarketType) => Promise<void>;
   deleteHistory: (params: {
     startIso: string | null;
@@ -100,6 +103,8 @@ export const useBotStore = create<BotStore>((set, get) => ({
   mode: "paper",
   executionMode: "ticket",
   paused: false,
+  cexTradingEnabled: true,
+  pmTradingEnabled: true,
   balance: 1000,
   equity: 1000,
   initialBalance: 1000,
@@ -160,6 +165,8 @@ export const useBotStore = create<BotStore>((set, get) => ({
         mode: data.mode,
         executionMode: data.execution_mode,
         paused: data.paused,
+        cexTradingEnabled: data.cex_trading_enabled ?? true,
+        pmTradingEnabled: data.pm_trading_enabled ?? true,
         balance: data.balance,
         equity: data.equity,
         initialBalance: data.initial_balance,
@@ -302,6 +309,12 @@ export const useBotStore = create<BotStore>((set, get) => ({
         ) {
           next.executionMode = event.data.execution_mode;
         }
+        if (typeof event.data.cex_trading_enabled === "boolean") {
+          next.cexTradingEnabled = event.data.cex_trading_enabled;
+        }
+        if (typeof event.data.pm_trading_enabled === "boolean") {
+          next.pmTradingEnabled = event.data.pm_trading_enabled;
+        }
       }
 
       return next;
@@ -395,6 +408,35 @@ export const useBotStore = create<BotStore>((set, get) => ({
       }
       if (res.ok) {
         set({ executionMode, error: null });
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "無法連線後端" });
+    }
+  },
+
+  setMarketEnabled: async (market, enabled) => {
+    try {
+      const nextCex = market === "cex" ? enabled : get().cexTradingEnabled;
+      const nextPm = market === "polymarket" ? enabled : get().pmTradingEnabled;
+      const res = await fetch(`${API_BASE}/api/control/markets`, {
+        method: "POST",
+        headers: buildAuthHeaders(get().authToken, true),
+        body: JSON.stringify({ cex_enabled: nextCex, pm_enabled: nextPm }),
+      });
+      if (res.status === 401) {
+        set({ authRequired: true, authToken: null });
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as {
+          cex_trading_enabled?: boolean;
+          pm_trading_enabled?: boolean;
+        };
+        set({
+          cexTradingEnabled: data.cex_trading_enabled ?? nextCex,
+          pmTradingEnabled: data.pm_trading_enabled ?? nextPm,
+          error: null,
+        });
       }
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "無法連線後端" });

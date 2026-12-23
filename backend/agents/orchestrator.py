@@ -97,7 +97,7 @@ class LiveCexOrchestrator:
         pm_min_liquidity_usd: float,
         risk_config: RiskConfig,
         scan_interval_sec: float = 30.0,
-        cex_trigger_change_pct: float = 0.25,
+        cex_trigger_change_pct: float = 0.15,
     ) -> None:
         self._db = db
         self._bus = bus
@@ -114,6 +114,8 @@ class LiveCexOrchestrator:
         self._cex_trigger_change_pct = max(0.05, cex_trigger_change_pct)
         self.paused = False
         self.execution_mode = ExecutionMode.TICKET
+        self.cex_trading_enabled = True
+        self.pm_trading_enabled = polymarket is not None
         self.pipeline: dict[PipelineNodeId, PipelineNodeState] = make_idle_pipeline()
         self.market_quotes: dict[str, MarketQuote] = {}
         self.polymarket_quotes: dict[str, PolymarketQuote] = {}
@@ -122,6 +124,8 @@ class LiveCexOrchestrator:
         self._pm_cursor = 0
         self._scan_count = 0
         self._pm_last_run: dict[str, tuple[float, float]] = {}
+        self._cex_last_run: dict[str, float] = {}
+        self._cex_cooldown_sec = 120.0
         self._pm_cooldown_sec = 1800.0
         self._pm_min_price_move = 0.02
         self._run_lock = asyncio.Lock()
@@ -377,8 +381,12 @@ class LiveCexOrchestrator:
             try:
                 chief_res = await self._llm.generate_structured(
                     system_instruction=(
-                        "You are the Chief Portfolio Manager for a cautious small-account crypto desk. "
-                        "Decide BUY or HOLD only. Keep size_usd <= 8% of equity and >= min_notional when buying. "
+                        "You are an active, balanced intraday swing Portfolio Manager for a crypto desk "
+                        "protected by strict deterministic stop-losses and risk caps. "
+                        "Decide BUY or HOLD. Do not default to HOLD merely because macro sentiment is fearful or sideways; "
+                        "when price shows a reasonable bounce, support hold, or momentum setup with >= 1.5x reward/risk, "
+                        "prefer BUY with a measured 2%-5% equity size_usd (strictly <= 8% and >= min_notional) and a clean stop_loss_pct (1.5%-4%) & take_profit_pct (3%-8%). "
+                        "Only choose HOLD when price is breaking down sharply or right below heavy resistance. "
                         "Explain clearly in Traditional Chinese."
                     ),
                     user_prompt=(
@@ -931,24 +939,55 @@ class LiveCexOrchestrator:
             logger.warning("Post-trade reflection failed", extra={"symbol": pos.symbol, "error": str(exc)})
             return None
 
+    async def _pick_best_cex_symbol(self) -> str:
+        """Pick the most active non-held CEX symbol outside short cooldown instead of blind rotation."""
+        open_positions = await self._broker.list_open_positions()
+        held_symbols = {p.symbol for p in open_positions if p.market == MarketType.CEX}
+        now_mono = time.monotonic()
+
+        candidates = [
+            sym
+            for sym in self._symbols
+            if sym not in held_symbols
+            and (now_mono - self._cex_last_run.get(sym, 0.0)) >= self._cex_cooldown_sec
+        ]
+        if not candidates:
+            candidates = [sym for sym in self._symbols if sym not in held_symbols] or list(self._symbols)
+
+        if self.market_quotes:
+            ranked = sorted(
+                candidates,
+                key=lambda s: abs(self.market_quotes[s].change_24h_pct) if s in self.market_quotes else -1.0,
+                reverse=True,
+            )
+            chosen = ranked[0]
+        else:
+            chosen = candidates[self._symbol_cursor % len(candidates)]
+            self._symbol_cursor += 1
+
+        self._cex_last_run[chosen] = now_mono
+        return chosen
+
     async def _scan_loop(self) -> None:
         await asyncio.sleep(3.0)
         while True:
             if not self.paused:
-                self._scan_count += 1
-                if (
-                    self._polymarket is not None
-                    and self.polymarket_quotes
-                    and self._scan_count % 2 == 0
-                ):
-                    pm_ids = list(self.polymarket_quotes.keys())
-                    target_id = pm_ids[self._pm_cursor % len(pm_ids)]
-                    self._pm_cursor += 1
-                    await self._run_polymarket_cycle(target_id, force=False)
-                elif self._symbols:
-                    symbol = self._symbols[self._symbol_cursor % len(self._symbols)]
-                    self._symbol_cursor += 1
-                    await self._run_symbol_cycle(symbol, force=False)
+                can_cex = self.cex_trading_enabled and bool(self._symbols)
+                can_pm = (
+                    self.pm_trading_enabled
+                    and self._polymarket is not None
+                    and bool(self.polymarket_quotes)
+                )
+                if can_cex or can_pm:
+                    self._scan_count += 1
+                    if can_pm and (not can_cex or self._scan_count % 2 == 0):
+                        pm_ids = list(self.polymarket_quotes.keys())
+                        target_id = pm_ids[self._pm_cursor % len(pm_ids)]
+                        self._pm_cursor += 1
+                        await self._run_polymarket_cycle(target_id, force=False)
+                    elif can_cex:
+                        symbol = await self._pick_best_cex_symbol()
+                        await self._run_symbol_cycle(symbol, force=False)
             await asyncio.sleep(self._scan_interval_sec)
 
     async def _price_tick_loop(self) -> None:
